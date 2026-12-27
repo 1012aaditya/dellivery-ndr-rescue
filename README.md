@@ -4,7 +4,7 @@
 
 When a cash-on-delivery parcel fails, this agent messages the customer in their language, fixes what it can (new slot, new address, online payment, or a return) and writes the result into Dellivery's TMS. The NDR desk sees every conversation and can step in. An NDR is a "non-delivery report": one failed delivery attempt.
 
-**Live:** https://dellivery-ndr-rescue-dvhf.onrender.com (console, needs the password). The test hooks are on. It runs on a free host, so the first request after a quiet spell takes about a minute.
+**Live:** https://dellivery-ndr-rescue-dvhf.onrender.com (console, password `ndr-demo-2026`). The test hooks are on. It runs on a free host, so the first request after a quiet spell takes about a minute.
 
 ![The ops console: numbers on top, conversations on the left, one chat in the middle, the shipment on the right](docs/images/console.png)
 
@@ -60,7 +60,9 @@ npm start                 # http://localhost:3000
 | Customer chat | No login. The link itself is the key: open a conversation in the console and press **Open customer chat** |
 | Console with `npm run try` | No password. It holds made-up customers and runs on your machine only |
 | Console with `npm start` | The `OPS_PASSWORD` you put in `.env` |
-| Console on the live app | Password only. It is not published here, ask the owner of this repo |
+| Console on the live app | Password `ndr-demo-2026`, no user name |
+
+The live password is published on purpose. It opens a demo with sandbox data only, and everyone who reads this page can use it, so do not type or upload real customer details there. The owner's own password is separate and is not in this repo.
 
 **What a first visit looks like.** If nobody used the live app for 15 minutes, the host wakes it first, which takes about a minute and may show Render's loading page. After that you see a login page titled "NDR desk". Nothing needs an account or a cookie before that.
 
