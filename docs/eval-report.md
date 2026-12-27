@@ -38,4 +38,4 @@ The full cost of all conversations, including refusals and silence, is divided o
 
 ## Writes
 
-Double bookings: 0. TMS faults met: 130 random 500s, 54 lost replies, 54 idempotent replays.
+Double bookings: 0. TMS faults met: 124 random 500s, 62 lost replies, 62 idempotent replays.

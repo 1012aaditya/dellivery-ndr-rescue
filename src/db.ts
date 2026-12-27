@@ -54,6 +54,8 @@ export interface State {
   draft: Draft;
   misses: number;
   noLandmark?: boolean;
+  /** Set once the customer was asked about the address the courier could not find. */
+  addressChecked?: boolean;
   /** Proposals the customer has confirmed so far; used to tell a new request from a repeated "yes". */
   commits: number;
 }

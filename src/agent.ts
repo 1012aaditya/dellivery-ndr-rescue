@@ -157,6 +157,7 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
   // 4. New details: address, payment, slot.
   const before = JSON.stringify(s.draft);
   const wasConfirming = s.stage === 'confirm';
+  if (u.addressOk) s.addressChecked = true;
   const problem = await collect(c, n, text, u);
   const changed = JSON.stringify(s.draft) !== before;
   if (problem.stop) return join(pre, problem.lines);
@@ -180,6 +181,8 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
       return [say(l, 'whatChange')];
     }
   }
+  // The customer stands by the address on file after we asked about it: go on with the slot they gave.
+  if (s.ask === 'landmark' && s.addressChecked && !s.draft.address && s.draft.date && (u.addressOk || u.yes) && !u.question) return next(c, n, pre);
   if (u.promise) return join(pre, [say(l, 'whichOne')]);
   if (u.question) return [answer(c, n, u.question), ...(s.stage === 'done' ? [] : [pending(c, n)])];
   if (s.stage === 'done') {
@@ -298,6 +301,13 @@ async function collect(c: Conv, n: Ndr, text: string, u: Nlu): Promise<{ stop?: 
 function next(c: Conv, n: Ndr, pre: string[]): string[] {
   const s = c.state, l = c.lang, d = s.draft, cur = current(c, n);
   s.stage = 'open';
+  // "No landmark" and nothing else new: the address on file stays, so there is nothing to write.
+  if (s.addressChecked && d.address && !d.address.line1 && !d.address.pincode && d.address.landmark === '') delete d.address;
+  // A slot alone would send the courier back to the address they could not find.
+  if (n.reason_code === 'ADDRESS_ISSUE' && d.date && !d.address && !s.addressChecked && !c.outcome?.includes('address')) {
+    s.addressChecked = true; s.ask = 'landmark'; s.noLandmark = true;
+    return join(pre, [say(l, 'checkAddress', { v: addressText(cur, l) })]);
+  }
   if (d.address) {
     const a = d.address;
     if (!a.line1 && !a.pincode && a.landmark === undefined) { s.ask = 'address'; return join(pre, [say(l, 'askAddress')]); }
@@ -326,7 +336,7 @@ function pending(c: Conv, n: Ndr): string {
   const s = c.state, l = c.lang;
   if (s.stage === 'confirm') return proposal(l, n, shown(c, n));
   if (s.ask === 'pincode') return say(l, 'askPincode');
-  if (s.ask === 'landmark') return say(l, 'askLandmark');
+  if (s.ask === 'landmark') return s.draft.address ? say(l, 'askLandmark') : say(l, 'checkAddress', { v: addressText(current(c, n), l) });
   if (s.ask === 'address') return say(l, 'askAddress');
   if (s.ask === 'time' && s.draft.date) return say(l, 'askTime', { day: dayName(l, s.draft.date) });
   if (s.ask) return say(l, 'askSlot');

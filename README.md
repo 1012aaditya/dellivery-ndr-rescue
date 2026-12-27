@@ -13,6 +13,12 @@ Needs Node 22.18 or newer. There is no build step.
 
 ```sh
 npm install
+npm run try        # everything at once: local TMS, app, scripted customers, console and one open chat
+```
+
+Or run the parts yourself:
+
+```sh
 npm run sim        # terminal 1: a local copy of the TMS that also fails and loses replies
 npm run dev        # terminal 2: the app on http://localhost:3000
 npm run demo       # terminal 3: scripted customers, so the console has something to show
@@ -25,7 +31,7 @@ cp .env.example .env    # fill in OPS_PASSWORD and TMS_API_KEY
 node --env-file=.env src/server.ts
 ```
 
-`npm test` runs 73 tests. `npm run eval` replays the 300 samples.
+`npm test` runs 75 tests. `npm run eval` replays the 300 samples.
 
 ## How it works
 

@@ -13,7 +13,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "eval": "node eval/run.ts",
-    "demo": "node eval/demo.ts"
+    "demo": "node eval/demo.ts",
+    "try": "node eval/try.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

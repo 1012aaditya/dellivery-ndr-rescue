@@ -113,3 +113,25 @@ test('live opt-out covers every shipment of the same phone', async () => {
   const t = await agent.startConversation(tenant, 'LIVE2', 'live');
   assert.ok(!('error' in t) && t.messages.length === 0);
 });
+test('address failure: a slot alone does not send the courier back to the same address', async () => {
+  const A = 'ADDRESS_ISSUE';
+  const r = await play(A, 'en', ['tomorrow evening', 'near City Mall', 'yes']);
+  assert.match(r.replies[0]!.join(), /could not find this address/);
+  assert.match(r.replies[1]!.join(), /City Mall/);
+  assert.deepEqual(r.writes, ['ADDRESS_UPDATED', 'REATTEMPT_SCHEDULED']);
+  assert.equal(r.ship.address.landmark, 'City Mall');
+  const moved = await play(A, 'en', ['tomorrow evening', 'Flat 12, Rose Villa, MG Road, near City Mall, 411021', 'yes']);
+  assert.equal(moved.ship.address.pincode, '411021');
+  assert.deepEqual(moved.writes, ['ADDRESS_UPDATED', 'REATTEMPT_SCHEDULED']);
+});
+test('address failure: the customer can stand by the address, and is asked only once', async () => {
+  for (const [lang, turns] of [
+    ['en', ['tomorrow evening', 'no landmark', 'yes']], ['en', ['tomorrow evening', 'the address is correct', 'yes']],
+    ['en', ['the address is correct, come tomorrow evening', 'yes']], ['hinglish', ['kal shaam ko', 'address sahi hai', 'haan']],
+    ['hi', ['कल शाम', 'पता सही है', 'हाँ']], ['ta', ['நாளை மாலை', 'முகவரி சரி', 'ஆம்']], ['hinglish', ['kal shaam ko', 'haan', 'haan']],
+  ] as const) {
+    const r = await play('ADDRESS_ISSUE', lang, [...turns]);
+    assert.deepEqual(r.writes, ['REATTEMPT_SCHEDULED'], turns.join(' | '));
+    assert.equal(r.ship.next_attempt.slot, 'evening');
+  }
+});
