@@ -66,7 +66,7 @@ The live password is published on purpose. It opens a demo with sandbox data onl
 
 **What a first visit looks like.** If nobody used the live app for 15 minutes, the host wakes it first, which takes about a minute and may show Render's loading page. After that you see a login page titled "NDR desk". Nothing needs an account or a cookie before that.
 
-No customer yet in the live console? The free host starts with an empty database after a sleep, and the agent sends no first messages between 9 pm and 8 am Indian time. Choose **Not contacted yet** in the first filter, open a parcel and start the conversation yourself.
+No customer yet in the live console? The free host starts with an empty database after a sleep, and the agent sends no first messages by itself between 9 pm and 8 am Indian time. Choose **Not contacted** in the first filter, open a parcel and start the conversation yourself.
 
 ## How it works
 
