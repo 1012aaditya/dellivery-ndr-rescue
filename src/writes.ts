@@ -34,13 +34,14 @@ const EVENT: Record<WriteAction, string> = {
  * The TMS scopes keys to the whole account and ignores the body on a replay, so a key is unique per
  * intent and is never derived from the AWB alone.
  */
-export async function writeBack(tenant: string, awb: string, conv: string | null, action: WriteAction, body: Record<string, unknown>): Promise<WriteResult> {
+export async function writeBack(tenant: string, awb: string, conv: string | null, action: WriteAction, body: Record<string, unknown>, newNote = false): Promise<WriteResult> {
   const seen = get('SELECT ship_at FROM shipments WHERE tenant=? AND awb=?', tenant, awb)?.ship_at ?? 0;
   if (clock.now() - seen > 5 * 60_000) {
     // The desk may have acted on this shipment since we last looked.
     try { saveShip(tenant, awb, await tmsFor(tenant).shipment(awb)); } catch { /* the write itself will tell */ }
   }
-  if (satisfied(action, body, shipOf(tenant, awb))) {
+  // `newNote`: the same booking again, only to carry a backup number.
+  if (!newNote && satisfied(action, body, shipOf(tenant, awb))) {
     event(tenant, awb, conv, 'tms_write_skipped', { action, why: 'TMS already has this' });
     return { state: 'done', ship: shipOf(tenant, awb)! };
   }

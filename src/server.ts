@@ -6,10 +6,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { allBrands, brandConfig, config } from './config.ts';
-import { ensureTenant, handleMessage, opsHeard, opsMessage, opsWrite, startConversation, takeover } from './agent.ts';
+import { ensureTenant, handleLocation, handleMessage, lastChance, opsHeard, opsMessage, opsWrite, startConversation, takeover } from './agent.ts';
 import { all, convById, convByToken, get, messagesOf, ndrOf, saveShip, sha, shipOf, upsertShipment } from './db.ts';
 import { MAX_BYTES, MAX_PER_CHAT, loadMedia, mediaCount, mediaOf, sniff, stripJpeg, type MediaKind } from './media.ts';
 import { live, startJobs, syncState } from './jobs.ts';
+import { codeIn, decode } from './digipin.ts';
 import { metrics } from './metrics.ts';
 import { log } from './pii.ts';
 import { TmsError } from './tms.ts';
@@ -28,7 +29,7 @@ app.use('*', async (c, next) => {
   // The chat reads photos in the customer's browser, which needs WebAssembly. connect-src 'self' means the page cannot send a photo or recording anywhere but here.
   const wasm = /^\/(c|ocr)\//.test(c.req.path) ? " 'wasm-unsafe-eval'" : '';
   c.header('content-security-policy', `default-src 'self'; script-src 'self'${wasm}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'`);
-  c.header('permissions-policy', 'microphone=(self), camera=(self), geolocation=()');
+  c.header('permissions-policy', 'microphone=(self), camera=(self), geolocation=(self)');
 });
 app.onError((e, c) => {
   if (e instanceof TmsError) return c.json({ error: e.code, message: e.message }, e.status === 401 || e.status === 403 ? 401 : e.status === 404 ? 404 : 502);
@@ -109,6 +110,15 @@ app.post('/api/chat/:token/media', bodyLimit({ maxSize: MAX_BYTES + 20_000, onEr
   if (mediaCount(conv.id) >= MAX_PER_CHAT && !get('SELECT 1 FROM messages WHERE conv=? AND client_id=?', conv.id, clientId)) return c.json({ error: 'too_many' }, 429);
   return c.json({ replies: await handleMessage(conv.id, String(f!.get('text') ?? ''), clientId, { kind, mime, bytes: kind === 'photo' ? stripJpeg(bytes) : bytes, typed: f!.get('typed') === '1' }) });
 });
+app.post('/api/chat/:token/location', async (c) => {
+  const conv = convByToken(c.req.param('token'));
+  if (!conv) return c.json({ error: 'not found' }, 404);
+  const b = await json(c);
+  if (![b.lat, b.lon, b.accuracy].every((x) => typeof x === 'number' && Number.isFinite(x))) return c.json({ error: 'lat, lon and accuracy are required' }, 400);
+  // A position that is off by a street would send the courier to the wrong door with great confidence.
+  if (b.accuracy > 100) return c.json({ error: 'not_exact' }, 422);
+  return c.json({ replies: await handleLocation(conv.id, b.lat, b.lon, typeof b.client_id === 'string' ? b.client_id.slice(0, 64) : null) });
+});
 app.get('/api/chat/:token', (c) => {
   const conv = convByToken(c.req.param('token'));
   if (!conv) return c.json({ error: 'not found' }, 404);
@@ -150,7 +160,8 @@ app.get('/api/ops/list', (c) => {
   const where: string[] = [], p: any[] = [];
   const view = q('view') ?? 'all';
   if (source === 'live') { where.push("s.tenant=? AND (c.id IS NULL OR c.source='live')"); p.push(live ?? ''); } else { where.push('c.source=?'); p.push(source); }
-  if (view === 'uncontacted') where.push('c.id IS NULL');
+  if (view === 'last') { where.push("json_extract(s.ndr,'$.attempt_no')>=?"); p.push(config.lastChanceFrom); }
+  else if (view === 'uncontacted') where.push('c.id IS NULL');
   else if (view !== 'all') { where.push('c.status=?'); p.push(view); }
   if (source === 'live' && view === 'all' && !q('q')) where.push('c.id IS NOT NULL');
   for (const [k, col] of [['brand', 's.brand'], ['reason', 's.reason'], ['lang', 'c.lang']] as const) if (q(k)) { where.push(`${col}=?`); p.push(q(k)); }
@@ -158,9 +169,9 @@ app.get('/api/ops/list', (c) => {
   const from = `FROM shipments s LEFT JOIN conversations c ON c.tenant=s.tenant AND c.awb=s.awb AND c.rowid=(SELECT max(rowid) FROM conversations x WHERE x.tenant=s.tenant AND x.awb=s.awb) WHERE ${where.join(' AND ')}`;
   const off = Math.max(0, Number(q('offset') ?? 0) || 0);
   const rows = all(
-    `SELECT s.awb, s.brand, s.reason, s.city, s.attempted_at, json_extract(s.ndr,'$.customer.name') name, c.id, c.status, c.lang, c.outcome, c.needs, c.last_in, c.last_out,
+    `SELECT s.awb, s.brand, s.reason, s.city, s.attempted_at, json_extract(s.ndr,'$.customer.name') name, json_extract(s.ndr,'$.attempt_no')>=${config.lastChanceFrom} last_chance, c.id, c.status, c.lang, c.outcome, c.needs, c.last_in, c.last_out,
      (SELECT coalesce(nullif(text,''),'Sent a photo or voice note') FROM messages m WHERE m.conv=c.id ORDER BY m.id DESC LIMIT 1) last ${from}
-     ORDER BY CASE c.status WHEN 'needs_ops' THEN 0 WHEN 'human' THEN 1 ELSE 2 END, max(coalesce(c.last_in,0), coalesce(c.last_out,0)) DESC, s.attempted_at DESC LIMIT 50 OFFSET ?`, ...p, off);
+     ORDER BY CASE c.status WHEN 'needs_ops' THEN 0 WHEN 'human' THEN 1 ELSE 2 END, CASE WHEN c.status='needs_ops' THEN last_chance END DESC, max(coalesce(c.last_in,0), coalesce(c.last_out,0)) DESC, s.attempted_at DESC LIMIT 50 OFFSET ?`, ...p, off);
   const counts = Object.fromEntries(all(`SELECT coalesce(c.status,'uncontacted') k, count(*) n FROM shipments s LEFT JOIN conversations c ON c.tenant=s.tenant AND c.awb=s.awb AND c.rowid=(SELECT max(rowid) FROM conversations x WHERE x.tenant=s.tenant AND x.awb=s.awb) WHERE ${source === 'live' ? "s.tenant=? AND (c.id IS NULL OR c.source='live')" : 'c.source=?'} GROUP BY 1`, source === 'live' ? (live ?? '') : source).map((r) => [r.k, r.n]));
   return c.json({ rows, total: get(`SELECT count(*) n ${from}`, ...p)!.n, counts });
 });
@@ -170,7 +181,7 @@ app.get('/api/ops/conversations/:id', (c) => {
   if (!v) return c.json({ error: 'not found' }, 404);
   const n = ndrOf(v.tenant, v.awb);
   return c.json({
-    conv: { id: v.id, awb: v.awb, status: v.status, lang: v.lang, outcome: v.outcome, needs: v.needs, source: v.source }, chat_url: `/c/${v.token}`, ndr: n, ship: shipOf(v.tenant, v.awb), brand: brandConfig(n.brand),
+    conv: { id: v.id, awb: v.awb, status: v.status, lang: v.lang, outcome: v.outcome, needs: v.needs, source: v.source, contact: v.state.contact, last_chance: lastChance(n), place: decode(codeIn(shipOf(v.tenant, v.awb)?.address?.landmark ?? n.address.landmark) ?? '') }, chat_url: `/c/${v.token}`, ndr: n, ship: shipOf(v.tenant, v.awb), brand: brandConfig(n.brand),
     messages: withMedia(v.id, (id) => `/api/ops/media/${id}`),
     timeline: all('SELECT at,type,detail FROM events WHERE tenant=? AND awb=? ORDER BY id', v.tenant, v.awb).map((e) => ({ ...e, detail: JSON.parse(e.detail) })),
     writes: all('SELECT action,body,status,attempts,error,created_at,done_at FROM writes WHERE tenant=? AND awb=? ORDER BY id', v.tenant, v.awb),

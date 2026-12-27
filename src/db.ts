@@ -49,13 +49,19 @@ export interface Shipment {
   opted_out: boolean; payment_link?: string | null; timeline?: { at: string; event: string; detail: string }[];
 }
 export type ConvStatus = 'active' | 'needs_ops' | 'human' | 'resolved' | 'closed' | 'opted_out';
-export interface Draft { address?: Partial<Address>; date?: string; slot?: Slot; prepaid?: boolean; rto?: string }
+export interface Draft { address?: Partial<Address> & { digipin?: string }; date?: string; slot?: Slot; prepaid?: boolean; rto?: string }
 export interface State {
   stage: 'open' | 'confirm' | 'done';
   ask?: 'address' | 'landmark' | 'pincode' | 'slot' | 'day' | 'time' | 'change' | 'choice';
   draft: Draft;
   misses: number;
   noLandmark?: boolean;
+  /** A second number for the courier. It goes to the TMS with the booking. */
+  contact?: string;
+  /** The customer said there is no second number, so we do not ask again. */
+  noContact?: boolean;
+  /** Set once we asked for a landmark after the booking of a last-chance parcel. */
+  nudged?: boolean;
   /** Set once the customer was asked about the address the courier could not find. */
   addressChecked?: boolean;
   /** Proposals the customer has confirmed so far; used to tell a new request from a repeated "yes". */

@@ -1,13 +1,14 @@
 import { brandConfig, config, type Action, type Lang } from './config.ts';
 import { all, convById, event, get, id, messagesOf, ndrOf, run, saveConv, saveShip, sha, shipOf, upsertShipment, withLock, type Address, type Conv, type Draft, type Ndr, type State } from './db.ts';
-import { CITY_BY_PREFIX, NO_LANDMARK, hasLandmarkCue, looksLikeAddress, mergeLine1, parseAddress, type AddrParts } from './address.ts';
+import { CITY_BY_PREFIX, NO_LANDMARK, hasLandmarkCue, isPlace, looksLikeAddress, mergeLine1, parseAddress, type AddrParts } from './address.ts';
 import { classify } from './llm.ts';
 import { cleanSign, saveMedia, type Media } from './media.ts';
 import { isScheduling, understand, type Nlu } from './nlu.ts';
 import { addressText, opening, proposal, say, vars, whenText, type Key, dayName, slotName } from './templates.ts';
 import { checkSlot, clock, isoDay, nextValid } from './time.ts';
 import { tmsFor, writeBack, type WriteAction, type WriteResult } from './writes.ts';
-import { log } from './pii.ts';
+import { findPhone, log } from './pii.ts';
+import { codeIn, encode, farFrom, findCode, withCode, withoutCode } from './digipin.ts';
 
 const TAMIL_CITIES = ['Chennai', 'Coimbatore'];
 const HINDI_CITIES = ['Delhi', 'Lucknow', 'Patna', 'Jaipur', 'Mumbai'];
@@ -90,7 +91,7 @@ export function handleMessage(convId: string, text: string, clientId: string | n
     event(c.tenant, c.awb, c.id, 'customer_message', { chars: body.length, sent: media && (media.kind === 'photo' ? 'photo' : 'voice note') });
     if (c.status === 'opted_out') { saveConv(c); return []; }
     // The desk only had this one because the customer was silent. They are back, so the agent continues.
-    if (c.status === 'needs_ops' && c.needs === SILENT) { c.status = 'active'; c.needs = null; }
+    if (c.status === 'needs_ops' && (c.needs === SILENT || c.needs === SILENT_LAST)) { c.status = 'active'; c.needs = null; }
     let replies: string[];
     try {
       replies = sign ? fromPhoto(c, body) : body ? await respond(c, body, lastAgent) : unheard(c);
@@ -106,6 +107,34 @@ export function handleMessage(convId: string, text: string, clientId: string | n
   });
 }
 
+/** The customer tapped "share my location". Only the code is kept: the coordinates are not stored or logged. */
+export const handleLocation = (convId: string, lat: number, lon: number, clientId: string | null = null): Promise<string[]> => withLock(convId, async () => {
+  const c = convById(convId)!;
+  const code = encode(lat, lon);
+  if (c.status === 'opted_out' || (clientId && get('SELECT 1 FROM messages WHERE conv=? AND client_id=?', convId, clientId))) return [];
+  const n = ndrOf(c.tenant, c.awb);
+  const city = c.state.draft.address?.city ?? current(c, n).city;
+  const far = !code || farFrom(city, lat, lon);
+  post(c, 'customer', far ? '📍' : `📍 ${code}`, clientId);
+  event(c.tenant, c.awb, c.id, 'location_shared', { used: !far });
+  if (c.status === 'needs_ops' && (c.needs === SILENT || c.needs === SILENT_LAST)) { c.status = 'active'; c.needs = null; }
+  let replies: string[];
+  if (c.status === 'human') replies = [];
+  else if (c.outcome === 'rto') replies = [say(c.lang, 'doneRto', vars(n))];
+  else if (!allowed(n, 'address')) { flag(c, 'brand does not allow address changes on chat'); replies = [say(c.lang, 'notAllowed')]; }
+  else if (far) replies = [say(c.lang, 'locationFar', { city })];
+  else {
+    if (c.status === 'closed') { c.status = 'active'; c.needs = null; }
+    delete c.state.draft.rto;
+    (c.state.draft.address ??= {}).digipin = code;
+    c.state.misses = 0;
+    replies = next(c, n, [say(c.lang, 'locationRead', { v: code })]);
+  }
+  for (const r of replies) post(c, 'agent', r);
+  saveConv(c);
+  return replies;
+});
+
 function flag(c: Conv, why: string) {
   if (c.status !== 'human') c.status = 'needs_ops';
   c.needs = why;
@@ -113,6 +142,8 @@ function flag(c: Conv, why: string) {
 }
 const UNHEARD = 'voice note to listen to';
 const SILENT = 'no reply after reminder';
+const SILENT_LAST = 'last chance and no reply: please call';
+export const lastChance = (n: Ndr) => n.attempt_no >= config.lastChanceFrom;
 const close = (c: Conv, why: string) => { c.status = 'closed'; c.needs = why; event(c.tenant, c.awb, c.id, 'closed_politely', { why }); };
 
 /** The words on a gate or street sign become the landmark. They skip the NLU and the LLM: a sign is an address, not a request. */
@@ -142,7 +173,17 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
   const n = ndrOf(c.tenant, c.awb);
   const s = c.state;
   const brand = brandConfig(n.brand);
+  // A second number and a location code are taken out first, so neither is read as an address or reaches the LLM.
+  const tel = findPhone(text);
+  if (tel) text = tel.rest;
+  const pin = findCode(text);
+  if (pin) text = pin.rest;
+  const none = s.stage === 'confirm' && lastChance(n) && NO_CONTACT.test(text);
+  if (none) { text = text.replace(NO_CONTACT, ' '); s.noContact = true; }
+  const contact = tel && tel.phone !== n.customer.phone.replace(/\D/g, '').slice(-10) ? tel.phone : undefined;
   let u = understand(text);
+  // "Call my wife on 98..." answers our question. It does not ask for a person.
+  if (contact && s.stage !== 'open') u = { ...u, human: false };
 
   if (!u.optOut) {
     const addrText = addressLike(text, s, n, u);
@@ -189,13 +230,15 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
   }
 
   // 4. New details: address, payment, slot.
+  if (contact) { s.contact = contact; event(c.tenant, c.awb, c.id, 'backup_contact', {}); }
+  if (s.nudged && s.stage === 'done' && (u.noLandmark || (u.no && u.words <= 3)) && !u.date && !u.slot) return [say(l, 'thanks')];
   const before = JSON.stringify(s.draft);
   const wasConfirming = s.stage === 'confirm';
   if (u.addressOk) s.addressChecked = true;
   const problem = await collect(c, n, text, u);
-  const changed = JSON.stringify(s.draft) !== before;
+  if (pin && !problem.stop && allowed(n, 'address')) (s.draft.address ??= {}).digipin = pin.code;
   if (problem.stop) return join(pre, problem.lines);
-  if (changed) {
+  if (JSON.stringify(s.draft) !== before) {
     delete s.draft.rto;
     s.misses = 0;
     return next(c, n, [...pre, ...problem.lines]);
@@ -204,7 +247,7 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
   // 5. Answers to our question.
   if (u.addressOk && s.draft.address && !Object.keys(s.draft.address).length) delete s.draft.address;
   if (wasConfirming) {
-    if (u.promise) return join(pre, [proposal(l, n, shown(c, n))]);
+    if (u.promise) return join(pre, [readBack(c, n)]);
     if (u.yes && !u.question) return commit(c, n);
     if (u.no) {
       const wasRto = !!s.draft.rto;
@@ -217,6 +260,18 @@ async function respond(c: Conv, text: string, lastAgent: string): Promise<string
   }
   // The customer stands by the address on file after we asked about it: go on with the slot they gave.
   if (s.ask === 'landmark' && s.addressChecked && !s.draft.address && s.draft.date && (u.addressOk || u.yes) && !u.question) return next(c, n, pre);
+  if (none && !u.question) return [pending(c, n)];
+  if (contact && !u.question) {
+    const saved = say(l, 'contactSaved', { v: contact.slice(-4) });
+    const booked = shipOf(c.tenant, c.awb)?.next_attempt;
+    if (s.stage !== 'done') return [`${saved}\n${pending(c, n)}`];
+    // The booking stays the same. Only its note changes, so that the courier sees the number.
+    if (booked) {
+      const r = await writeBack(c.tenant, c.awb, c.id, 'reattempt', { date: booked.date, slot: booked.slot, note: note(c) }, true);
+      if (r.state === 'rejected') { flag(c, 'backup number is not in the TMS, tell the courier'); }
+    }
+    return [saved];
+  }
   if (u.promise) return join(pre, [say(l, 'whichOne')]);
   if (u.question) return [answer(c, n, u.question), ...(s.stage === 'done' ? [] : [pending(c, n)])];
   if (s.stage === 'done') {
@@ -257,6 +312,8 @@ function addressLike(text: string, s: State, n: Ndr, u: Nlu): boolean {
   const flow = (n.reason_code === 'ADDRESS_ISSUE' && s.stage !== 'done') || !!s.draft.address || ['address', 'landmark', 'pincode'].includes(s.ask ?? '') || u.addressIssue;
   if (s.ask === 'pincode' && /\d{3}/.test(text)) return true;
   if (s.ask === 'landmark' && s.stage === 'open') return u.noLandmark || (u.no && u.words <= 2) || (!u.question && !u.refuse && !u.notOrdered && !u.promise && !u.human && !u.abuse && !(u.date || u.slot) && !(u.yes && u.words <= 5) && u.words <= 12);
+  // The answer to our question about a landmark, which comes after the booking of a last-chance parcel.
+  if (s.nudged && s.stage === 'done' && u.words <= 8 && isPlace(text) && !(u.question || u.refuse || u.notOrdered || u.promise || u.human || u.abuse || u.received || u.wrongNumber || u.quality || u.date || u.slot)) return true;
   const p = parseAddress(text, { expectPin: false, isNoise: isScheduling });
   if (p.pincode) return true;
   // "Near the water tank, opposite Shiv temple" is a landmark at any point, also after the booking. "Call me when you are near" is not.
@@ -280,7 +337,7 @@ async function collect(c: Conv, n: Ndr, text: string, u: Nlu): Promise<{ stop?: 
       const p: AddrParts = parseAddress(text, { expectPin: s.ask === 'pincode', isNoise: isScheduling });
       const a = (d.address ??= {});
       // "Blue gate next to Shiv temple" answers the landmark question as a whole.
-      if (s.ask === 'landmark' && p.line1 && !looksLikeAddress(p.line1) && !/\d/.test(text)) { p.landmark = p.landmark ? text.slice(0, 80).trim() : p.line1; delete p.line1; }
+      if ((s.ask === 'landmark' || (s.nudged && s.stage === 'done')) && p.line1 && !looksLikeAddress(p.line1) && !/\d/.test(text)) { p.landmark = p.landmark ? text.slice(0, 80).trim() : p.line1; delete p.line1; }
       // While we wait for a pincode, stray words around the number are not a new address.
       if ((p.pincode || p.badPincode) && p.line1 && a.line1 && !looksLikeAddress(p.line1) && !/\d/.test(p.line1)) delete p.line1;
       if (p.line1) a.line1 = mergeLine1(p.line1, a.line1 ?? current(c, n).line1);
@@ -339,7 +396,7 @@ function next(c: Conv, n: Ndr, pre: string[]): string[] {
   const s = c.state, l = c.lang, d = s.draft, cur = current(c, n);
   s.stage = 'open';
   // "No landmark" and nothing else new: the address on file stays, so there is nothing to write.
-  if (s.addressChecked && d.address && !d.address.line1 && !d.address.pincode && d.address.landmark === '') delete d.address;
+  if (s.addressChecked && d.address && !d.address.digipin && !d.address.line1 && !d.address.pincode && d.address.landmark === '') delete d.address;
   // A slot alone would send the courier back to the address they could not find.
   if (n.reason_code === 'ADDRESS_ISSUE' && d.date && !d.address && !s.addressChecked && !c.outcome?.includes('address')) {
     s.addressChecked = true; s.ask = 'landmark'; s.noLandmark = true;
@@ -347,6 +404,9 @@ function next(c: Conv, n: Ndr, pre: string[]): string[] {
   }
   if (d.address) {
     const a = d.address;
+    // A location code is enough to go on. The landmark we already hold stays with it, and an old code stays with the same address.
+    if (a.digipin && !a.line1) a.landmark ??= withoutCode(cur.landmark);
+    else if (!a.digipin && !a.line1 && !a.pincode && a.landmark !== undefined) a.digipin = codeIn(cur.landmark);
     if (!a.line1 && !a.pincode && a.landmark === undefined) { s.ask = 'address'; return join(pre, [say(l, 'askAddress')]); }
     const newLine = !!a.line1;
     if (!a.pincode && (newLine || /pincode/i.test(n.courier_remark))) { s.ask = 'pincode'; return join(pre, [say(l, 'askPincode')]); }
@@ -358,20 +418,25 @@ function next(c: Conv, n: Ndr, pre: string[]): string[] {
   return propose(c, n, pre);
 }
 
-/** For an address failure with no new address, show the one we hold so the customer confirms it too. */
-const shown = (c: Conv, n: Ndr): Draft => (c.state.draft.date && !c.state.draft.address && n.reason_code === 'ADDRESS_ISSUE' ? { ...c.state.draft, address: current(c, n) } : c.state.draft);
+const readBack = (c: Conv, n: Ndr) => proposal(c.lang, n, shown(c, n), c.state.contact, lastChance(n) && !c.state.noContact ? n.attempt_no : undefined);
+/** "Yes, no other number" must not be read as a no to the booking. */
+const NO_CONTACT = /(?:i )?(?:(?:don'?t|do not) have|have no|there is no|no) (?:any |an ?|a )?(?:other|second|backup|extra|alternate) (?:phone )?(?:number|phone|contact|no\.?)|(?:doosra|dusra|aur koi|koi aur|koi doosra) (?:phone )?(?:number|no\.?) (?:nahi|nahin|nhi)(?: hai)?|(?:दूसरा|कोई और|और कोई) (?:फ़ोन |फोन )?नंबर नहीं(?: है)?|(?:வேறு|மாற்று) (?:எண்|நம்பர்) இல்லை/iu;
+const note = (c: Conv) => `Confirmed by customer on chat${c.state.contact ? `. Backup contact: ${c.state.contact}` : ''}`;
+
+/** For an address failure or a last chance with no new address, show the one we hold so the customer confirms it too. */
+const shown = (c: Conv, n: Ndr): Draft => (c.state.draft.date && !c.state.draft.address && (n.reason_code === 'ADDRESS_ISSUE' || lastChance(n)) ? { ...c.state.draft, address: current(c, n) } : c.state.draft);
 
 function propose(c: Conv, n: Ndr, pre: string[]): string[] {
   c.state.stage = 'confirm';
   delete c.state.ask;
   event(c.tenant, c.awb, c.id, 'proposal_sent', { ...c.state.draft, address: c.state.draft.address ? 'new address' : undefined });
-  return join(pre, [proposal(c.lang, n, shown(c, n))]);
+  return join(pre, [readBack(c, n)]);
 }
 
 /** The question the customer still has to answer. */
 function pending(c: Conv, n: Ndr): string {
   const s = c.state, l = c.lang;
-  if (s.stage === 'confirm') return proposal(l, n, shown(c, n));
+  if (s.stage === 'confirm') return readBack(c, n);
   if (s.ask === 'pincode') return say(l, 'askPincode');
   if (s.ask === 'landmark') return s.draft.address ? say(l, 'askLandmark') : say(l, 'checkAddress', { v: addressText(current(c, n), l) });
   if (s.ask === 'address') return say(l, 'askAddress');
@@ -402,9 +467,9 @@ async function commit(c: Conv, n: Ndr): Promise<string[]> {
   const jobs: [WriteAction, Record<string, unknown>, string][] = [];
   if (d.rto) jobs.push(['rto', { reason: d.rto === 'not_ordered' ? 'Customer says not ordered (confirmed on chat)' : 'Customer refused (confirmed on chat)' }, 'rto']);
   else {
-    if (d.address) jobs.push(['address', { line1: d.address.line1, landmark: d.address.landmark || '', city: d.address.city, pincode: d.address.pincode }, 'address_update']);
+    if (d.address) jobs.push(['address', { line1: d.address.line1, landmark: withCode(d.address.landmark || '', d.address.digipin), city: d.address.city, pincode: d.address.pincode }, 'address_update']);
     if (d.prepaid) jobs.push(['payment-mode', { mode: 'prepaid' }, 'prepaid']);
-    if (d.date && d.slot) jobs.push(['reattempt', { date: d.date, slot: d.slot, note: 'Confirmed by customer on chat' }, 'reattempt']);
+    if (d.date && d.slot) jobs.push(['reattempt', { date: d.date, slot: d.slot, note: note(c) }, 'reattempt']);
   }
   const lines: string[] = [];
   let waiting = false;
@@ -420,7 +485,11 @@ async function commit(c: Conv, n: Ndr): Promise<string[]> {
     return [[...lines, say(l, 'pending')].join('\n')];
   }
   const booked = shipOf(c.tenant, c.awb);
-  if (d.rto || (booked?.status === 'REATTEMPT_SCHEDULED' && booked.next_attempt)) settle(c);
+  if (d.rto || (booked?.status === 'REATTEMPT_SCHEDULED' && booked.next_attempt)) {
+    settle(c);
+    // Asked only after the booking is safe in the TMS, so a customer who stops here still gets the parcel.
+    if (!d.rto && lastChance(n) && !s.nudged && !booked?.address?.landmark && allowed(n, 'address')) { s.nudged = true; lines.push(say(l, 'nudge')); }
+  }
   else {
     // The TMS keeps the NDR open after an address or payment change, so a slot is still needed.
     s.stage = 'open'; s.ask = 'slot'; c.status = 'active';
@@ -530,6 +599,7 @@ export const opsWrite = (cid: string, action: WriteAction, body: Record<string, 
     const bad = checkSlot(String(body.date), body.slot as any);
     if (bad) return { error: { sunday: 'No deliveries on Sunday.', too_far: 'The date must be within 3 days.', past: 'That slot has passed.' }[bad] };
   }
+  if (action === 'reattempt') body = { note: `Booked by the desk${c.state.contact ? `. Backup contact: ${c.state.contact}` : ''}`, ...body };
   event(c.tenant, c.awb, c.id, 'ops_action', { action });
   const r = await writeBack(c.tenant, c.awb, c.id, action, body);
   if (r.state === 'rejected') return { error: `The TMS refused this: ${r.code}` };
@@ -539,12 +609,16 @@ export const opsWrite = (cid: string, action: WriteAction, body: Record<string, 
   return { ok: true, state: r.state };
 });
 
+/** Conversations where we spoke last and nobody answered in time. A last-chance parcel gets less time. */
+const SILENCE = `FROM conversations c JOIN shipments s ON s.tenant=c.tenant AND s.awb=c.awb WHERE c.status='active' AND coalesce(c.last_out,0) >= coalesce(c.last_in,0)
+  AND c.last_out <= CASE WHEN json_extract(s.ndr,'$.attempt_no')>=? THEN ? ELSE ? END`;
+
 /** One reminder, ever. Then the desk. */
 export async function runReminders() {
   const now = clock.now();
   const due = all(
-    `SELECT id FROM conversations WHERE status='active' AND reminded_at IS NULL AND needs IS NULL AND coalesce(last_out,0) >= coalesce(last_in,0) AND last_out <= ? LIMIT 50`,
-    now - config.reminderAfterMin * 60_000,
+    `SELECT c.id ${SILENCE} AND c.reminded_at IS NULL AND c.needs IS NULL LIMIT 50`,
+    config.lastChanceFrom, now - config.lastChanceWaitMin * 60_000, now - config.reminderAfterMin * 60_000,
   );
   for (const { id: cid } of due)
     await withLock(cid, async () => {
@@ -557,14 +631,14 @@ export async function runReminders() {
       saveConv(c);
     });
   const silent = all(
-    `SELECT id FROM conversations WHERE status='active' AND reminded_at IS NOT NULL AND coalesce(last_in,0) <= last_out AND last_out <= ? LIMIT 50`,
-    now - config.opsAfterReminderMin * 60_000,
+    `SELECT c.id ${SILENCE} AND c.reminded_at IS NOT NULL LIMIT 50`,
+    config.lastChanceFrom, now - config.lastChanceWaitMin * 60_000, now - config.opsAfterReminderMin * 60_000,
   );
   for (const { id: cid } of silent)
     await withLock(cid, async () => {
       const c = convById(cid)!;
       if (c.status !== 'active' || (c.last_in ?? 0) > (c.last_out ?? 0)) return;
-      flag(c, SILENT);
+      flag(c, lastChance(ndrOf(c.tenant, c.awb)) ? SILENT_LAST : SILENT);
       saveConv(c);
     });
 }

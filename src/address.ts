@@ -30,6 +30,8 @@ const ABOUT_ME = /^(?:i|i've|i'm|we|we've|main|mai|hum|मैं|हम|நா�
 const PLACE = /^(.*\d.*?)\s+((?:\S+\s+)?(?:mandir|masjid|temple|school|college|hospital|mall|bank|atm|park|station|metro|market|chowk|store|shop|dukaan|gurudwara|church|petrol pump|मंदिर|मस्जिद|स्कूल|अस्पताल|दुकान|स्टेशन|பள்ளி|கோவில்|கடை|மருத்துவமனை))$/iu;
 const CITY_END = new RegExp(`^(.+?)(?<!navi|new|नई)\\s+(${Object.keys(CITY_WORDS).join('|')})$`, 'iu');
 
+/** Names something a courier can look for, like a temple or a shop. */
+export const isPlace = (t: string) => PLACE.test('1 ' + t.trim()) || (hasLandmarkCue(t) && !/schedule|time|late/i.test(t));
 export const looksLikeAddress = (t: string) => HOUSE.test(t);
 export const hasLandmarkCue = (t: string) => t.split(/[,;\n]/).some((s) => LM_PRE.test(s.trim()) || LM_POST.test(s.trim()));
 export const addressComplaint = (t: string) =>

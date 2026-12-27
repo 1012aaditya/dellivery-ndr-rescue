@@ -54,7 +54,7 @@ export async function autoContact() {
   const since = new Date(clock.now() - config.autoContactMaxAgeHours * 3600_000).toISOString();
   const rows = all(
     `SELECT s.awb FROM shipments s WHERE s.tenant=? AND s.attempted_at>=? AND s.opted_out=0
-     AND NOT EXISTS(SELECT 1 FROM conversations c WHERE c.tenant=s.tenant AND c.awb=s.awb) ORDER BY s.attempted_at LIMIT 100`, live, since);
+     AND NOT EXISTS(SELECT 1 FROM conversations c WHERE c.tenant=s.tenant AND c.awb=s.awb) ORDER BY json_extract(s.ndr,'$.attempt_no')>=${config.lastChanceFrom} DESC, s.attempted_at LIMIT 100`, live, since);
   for (const r of rows) if (!isOptedOut({ tenant: live, awb: r.awb, source: 'live' })) await startConversation(live, r.awb, 'live');
 }
 

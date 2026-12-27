@@ -1,9 +1,9 @@
 /* Photos and voice notes. The photo is read here, in the customer's browser: no outside service sees it. */
 const L = {
-  en: { reading: 'Reading the sign on your phone…', sign: 'What does the sign say?', none: 'No name found in the photo. Type what the courier will see, like a shop, school or temple.', check: 'Please check the words. The courier will get them as your landmark.', send: 'Send', cancel: 'Cancel', stop: 'Stop', said: 'What did you say? (optional)', hint: 'With the words, you get an answer at once. Without them, a person listens first.', mic: 'The microphone is blocked. Allow it in your browser, or type your message.', bad: 'This photo could not be opened. Try another one.', big: 'This is too large. Try a shorter recording.' },
-  hinglish: { reading: 'Aapke phone par board padha ja raha hai…', sign: 'Board par kya likha hai?', none: 'Photo mein naam nahi mila. Likhein ki courier ko kya dikhega, jaise dukaan, school ya mandir.', check: 'Kripya shabd check karein. Courier ko yahi landmark milega.', send: 'Bhejein', cancel: 'Cancel', stop: 'Rokein', said: 'Aapne kya kaha? (zaroori nahi)', hint: 'Likhne par turant jawab milega. Nahi toh pehle hamari team sunegi.', mic: 'Microphone band hai. Browser mein allow karein, ya message likhein.', bad: 'Yeh photo nahi khuli. Doosri photo bhejein.', big: 'Yeh bahut bada hai. Chhoti recording karein.' },
-  hi: { reading: 'आपके फ़ोन पर बोर्ड पढ़ा जा रहा है…', sign: 'बोर्ड पर क्या लिखा है?', none: 'फ़ोटो में नाम नहीं मिला। लिखें कि कूरियर को क्या दिखेगा, जैसे दुकान, स्कूल या मंदिर।', check: 'कृपया शब्द जाँच लें। कूरियर को यही लैंडमार्क मिलेगा।', send: 'भेजें', cancel: 'रद्द करें', stop: 'रोकें', said: 'आपने क्या कहा? (ज़रूरी नहीं)', hint: 'लिखने पर तुरंत जवाब मिलेगा। नहीं तो पहले हमारी टीम सुनेगी।', mic: 'माइक्रोफ़ोन बंद है। ब्राउज़र में अनुमति दें, या मैसेज लिखें।', bad: 'यह फ़ोटो नहीं खुली। दूसरी फ़ोटो भेजें।', big: 'यह बहुत बड़ा है। छोटी रिकॉर्डिंग करें।' },
-  ta: { reading: 'உங்கள் ஃபோனில் பலகை படிக்கப்படுகிறது…', sign: 'பலகையில் என்ன எழுதியுள்ளது?', none: 'படத்தில் பெயர் கிடைக்கவில்லை. கூரியர் எதைப் பார்ப்பார் என எழுதுங்கள்: கடை, பள்ளி அல்லது கோவில்.', check: 'சொற்களைச் சரிபார்க்கவும். கூரியருக்கு இதுவே அடையாளமாகக் கிடைக்கும்.', send: 'அனுப்பு', cancel: 'ரத்து', stop: 'நிறுத்து', said: 'என்ன சொன்னீர்கள்? (கட்டாயமில்லை)', hint: 'எழுதினால் உடனே பதில் கிடைக்கும். இல்லையெனில் முதலில் எங்கள் குழு கேட்கும்.', mic: 'மைக்ரோஃபோன் தடுக்கப்பட்டுள்ளது. உலாவியில் அனுமதிக்கவும், அல்லது எழுதி அனுப்பவும்.', bad: 'இந்தப் படம் திறக்கவில்லை. வேறு படத்தை அனுப்பவும்.', big: 'இது மிகப் பெரியது. சிறிய பதிவை முயலவும்.' },
+  en: { where: 'Are you at the delivery address right now?', why: 'We turn your position into a DIGIPIN, a short location code, and give it to the courier. We do not keep tracking you.', here: 'Yes, share it', finding: 'Finding your position…', noloc: 'Your location is blocked or not available. Allow it in your browser, or type a landmark.', rough: 'Your phone only knows the area, not the exact spot. Go near a window or outside and try again, or type a landmark.', found: 'Found, exact to about {m} metres.', reading: 'Reading the sign on your phone…', sign: 'What does the sign say?', none: 'No name found in the photo. Type what the courier will see, like a shop, school or temple.', check: 'Please check the words. The courier will get them as your landmark.', send: 'Send', cancel: 'Cancel', stop: 'Stop', said: 'What did you say? (optional)', hint: 'With the words, you get an answer at once. Without them, a person listens first.', mic: 'The microphone is blocked. Allow it in your browser, or type your message.', bad: 'This photo could not be opened. Try another one.', big: 'This is too large. Try a shorter recording.' },
+  hinglish: { where: 'Kya aap abhi delivery address par hain?', why: 'Hum aapki position ko DIGIPIN, ek chhote location code, mein badalkar courier ko dete hain. Hum aapko track nahi karte.', here: 'Haan, share karein', finding: 'Location dhoondh rahe hain…', noloc: 'Location band hai ya nahi mili. Browser mein allow karein, ya landmark likhein.', rough: 'Phone ko sirf ilaaka pata hai, sahi jagah nahi. Khidki ke paas ya bahar jaakar phir try karein, ya landmark likhein.', found: 'Mil gaya, lagbhag {m} metre tak sahi.', reading: 'Aapke phone par board padha ja raha hai…', sign: 'Board par kya likha hai?', none: 'Photo mein naam nahi mila. Likhein ki courier ko kya dikhega, jaise dukaan, school ya mandir.', check: 'Kripya shabd check karein. Courier ko yahi landmark milega.', send: 'Bhejein', cancel: 'Cancel', stop: 'Rokein', said: 'Aapne kya kaha? (zaroori nahi)', hint: 'Likhne par turant jawab milega. Nahi toh pehle hamari team sunegi.', mic: 'Microphone band hai. Browser mein allow karein, ya message likhein.', bad: 'Yeh photo nahi khuli. Doosri photo bhejein.', big: 'Yeh bahut bada hai. Chhoti recording karein.' },
+  hi: { where: 'क्या आप अभी डिलीवरी के पते पर हैं?', why: 'हम आपकी जगह को DIGIPIN, एक छोटे लोकेशन कोड, में बदलकर कूरियर को देते हैं। हम आपको ट्रैक नहीं करते।', here: 'हाँ, शेयर करें', finding: 'लोकेशन ढूँढ रहे हैं…', noloc: 'लोकेशन बंद है या नहीं मिली। ब्राउज़र में अनुमति दें, या लैंडमार्क लिखें।', rough: 'फ़ोन को सिर्फ़ इलाका पता है, सही जगह नहीं। खिड़की के पास या बाहर जाकर फिर कोशिश करें, या लैंडमार्क लिखें।', found: 'मिल गया, लगभग {m} मीटर तक सही।', reading: 'आपके फ़ोन पर बोर्ड पढ़ा जा रहा है…', sign: 'बोर्ड पर क्या लिखा है?', none: 'फ़ोटो में नाम नहीं मिला। लिखें कि कूरियर को क्या दिखेगा, जैसे दुकान, स्कूल या मंदिर।', check: 'कृपया शब्द जाँच लें। कूरियर को यही लैंडमार्क मिलेगा।', send: 'भेजें', cancel: 'रद्द करें', stop: 'रोकें', said: 'आपने क्या कहा? (ज़रूरी नहीं)', hint: 'लिखने पर तुरंत जवाब मिलेगा। नहीं तो पहले हमारी टीम सुनेगी।', mic: 'माइक्रोफ़ोन बंद है। ब्राउज़र में अनुमति दें, या मैसेज लिखें।', bad: 'यह फ़ोटो नहीं खुली। दूसरी फ़ोटो भेजें।', big: 'यह बहुत बड़ा है। छोटी रिकॉर्डिंग करें।' },
+  ta: { where: 'நீங்கள் இப்போது டெலிவரி முகவரியில் இருக்கிறீர்களா?', why: 'உங்கள் இடத்தை DIGIPIN என்ற சிறிய குறியீடாக மாற்றி கூரியருக்குத் தருகிறோம். உங்களைப் பின்தொடர மாட்டோம்.', here: 'ஆம், பகிர்', finding: 'இருப்பிடம் தேடப்படுகிறது…', noloc: 'இருப்பிடம் தடுக்கப்பட்டுள்ளது அல்லது கிடைக்கவில்லை. உலாவியில் அனுமதிக்கவும், அல்லது அடையாளத்தை எழுதவும்.', rough: 'ஃபோனுக்குப் பகுதி மட்டுமே தெரிகிறது, சரியான இடம் அல்ல. ஜன்னல் அருகில் அல்லது வெளியே சென்று மீண்டும் முயலவும், அல்லது அடையாளத்தை எழுதவும்.', found: 'கிடைத்தது, சுமார் {m} மீட்டர் வரை துல்லியம்.', reading: 'உங்கள் ஃபோனில் பலகை படிக்கப்படுகிறது…', sign: 'பலகையில் என்ன எழுதியுள்ளது?', none: 'படத்தில் பெயர் கிடைக்கவில்லை. கூரியர் எதைப் பார்ப்பார் என எழுதுங்கள்: கடை, பள்ளி அல்லது கோவில்.', check: 'சொற்களைச் சரிபார்க்கவும். கூரியருக்கு இதுவே அடையாளமாகக் கிடைக்கும்.', send: 'அனுப்பு', cancel: 'ரத்து', stop: 'நிறுத்து', said: 'என்ன சொன்னீர்கள்? (கட்டாயமில்லை)', hint: 'எழுதினால் உடனே பதில் கிடைக்கும். இல்லையெனில் முதலில் எங்கள் குழு கேட்கும்.', mic: 'மைக்ரோஃபோன் தடுக்கப்பட்டுள்ளது. உலாவியில் அனுமதிக்கவும், அல்லது எழுதி அனுப்பவும்.', bad: 'இந்தப் படம் திறக்கவில்லை. வேறு படத்தை அனுப்பவும்.', big: 'இது மிகப் பெரியது. சிறிய பதிவை முயலவும்.' },
 };
 const t = (k) => (L[lang] ?? L.en)[k];
 const make = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -147,4 +147,38 @@ $('mic').addEventListener('click', async () => {
   openPanel(clock, make('div', { className: 'row' }, no, stop));
   stop.focus();
   rec.start();
+});
+
+// ---- Location ----
+$('loc').hidden = !navigator.geolocation;
+/** Watches for a few seconds, because the first position a phone gives is often the rough one. */
+const position = () => new Promise((ok, no) => {
+  let best;
+  const end = () => { navigator.geolocation.clearWatch(w); clearTimeout(timer); best ? ok(best) : no(new Error('no position')); };
+  const timer = setTimeout(end, 12_000);
+  const w = navigator.geolocation.watchPosition((p) => {
+    if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
+    if (best.accuracy <= 15) end();
+  }, (e) => { if (e.code === 1 || !best) { best = undefined; end(); } }, { enableHighAccuracy: true, maximumAge: 0 });
+});
+$('loc').addEventListener('click', () => {
+  $('typing').textContent = '';
+  const tip = make('p', { textContent: t('why') });
+  tip.setAttribute('role', 'status');
+  const ok = make('button', { type: 'button', textContent: t('here') });
+  const no = make('button', { type: 'button', className: 'x', textContent: t('cancel') });
+  const id = openPanel(make('b', { textContent: t('where') }), tip, make('div', { className: 'row' }, no, ok));
+  no.addEventListener('click', closePanel);
+  ok.focus();
+  ok.addEventListener('click', async () => {
+    ok.disabled = true;
+    tip.textContent = t('finding');
+    let p;
+    try { p = await position(); } catch { if (id === session) fail('noloc'); return; }
+    if (id !== session) return;
+    if (p.accuracy > 100) return fail('rough');
+    closePanel();
+    const body = JSON.stringify({ lat: p.latitude, lon: p.longitude, accuracy: p.accuracy, client_id: crypto.randomUUID() });
+    await send({ text: `📍 ${t('found').replace('{m}', Math.max(1, Math.round(p.accuracy)))}` }, api + '/location', { headers: { 'content-type': 'application/json' }, body }, () => {});
+  });
 });

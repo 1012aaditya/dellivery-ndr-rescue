@@ -38,8 +38,8 @@ export function dayName(l: Lang, date: string): string {
   return off === undefined ? full : `${rel[off]![l]} (${full})`;
 }
 const when = (l: Lang, date: string, slot: Slot) => `${dayName(l, date)}, ${slotName(l, slot)}`;
-export const addressText = (a: Partial<Address>, l: Lang) =>
-  [a.line1, a.landmark ? `${pick(l, { en: 'landmark', hinglish: 'landmark', hi: 'लैंडमार्क', ta: 'அடையாளம்' })}: ${a.landmark}` : '', a.city, a.pincode].filter(Boolean).join(', ');
+export const addressText = (a: Partial<Address> & { digipin?: string }, l: Lang) =>
+  [a.line1, a.landmark ? `${pick(l, { en: 'landmark', hinglish: 'landmark', hi: 'लैंडमार्क', ta: 'அடையாளம்' })}: ${a.landmark}` : '', a.digipin && `DIGIPIN ${a.digipin}`, a.city, a.pincode].filter(Boolean).join(', ');
 
 const M = {
   hello: { en: 'Hi {name}, this is Dellivery, about your {brand} order ({item}).', hinglish: 'Namaste {name}, main Dellivery se, aapke {brand} order ({item}) ke baare mein.', hi: 'नमस्ते {name}, मैं Dellivery से, आपके {brand} ऑर्डर ({item}) के बारे में।', ta: 'வணக்கம் {name}, Dellivery-இலிருந்து, உங்கள் {brand} ஆர்டர் ({item}) குறித்து.' },
@@ -70,6 +70,12 @@ const M = {
 
   please: { en: 'Please confirm:', hinglish: 'Kripya confirm karein:', hi: 'कृपया पुष्टि करें:', ta: 'உறுதி செய்யவும்:' },
   lineAddress: { en: 'Address: {v}', hinglish: 'Address: {v}', hi: 'पता: {v}', ta: 'முகவரி: {v}' },
+  lineContact: { en: 'Backup number: ending {v}', hinglish: 'Doosra number: aakhri ank {v}', hi: 'दूसरा नंबर: आखिरी अंक {v}', ta: 'மாற்று எண்: கடைசி இலக்கங்கள் {v}' },
+  askContact: { en: 'This parcel has already failed {n} times. To be safe, you can add a second number for the courier, like: YES 98XXXXXXXX.', hinglish: 'Yeh parcel {n} baar deliver nahi ho paya hai. Aap courier ke liye doosra number bhi de sakte hain, jaise: HAAN 98XXXXXXXX.', hi: 'यह पार्सल {n} बार डिलीवर नहीं हो पाया है। आप कूरियर के लिए दूसरा नंबर भी दे सकते हैं, जैसे: हाँ 98XXXXXXXX।', ta: 'இந்த பார்சல் {n} முறை டெலிவரி ஆகவில்லை. கூரியருக்கு மாற்று எண்ணையும் தரலாம், உதாரணம்: ஆம் 98XXXXXXXX.' },
+  contactSaved: { en: 'Thank you. The courier can also call the number ending {v}.', hinglish: 'Dhanyavaad. Courier {v} par khatam hone wale number par bhi call kar sakta hai.', hi: 'धन्यवाद। कूरियर {v} पर खत्म होने वाले नंबर पर भी कॉल कर सकता है।', ta: 'நன்றி. {v} என முடியும் எண்ணையும் கூரியர் அழைக்கலாம்.' },
+  nudge: { en: 'To help the courier find your door, please send a landmark nearby, or share your location here. If there is nothing to add, you are all set.', hinglish: 'Courier ko ghar dhoondhne mein madad ke liye paas ka landmark bhejein, ya yahan apni location share karein. Kuch jodna na ho toh sab ho gaya hai.', hi: 'कूरियर को घर ढूँढने में मदद के लिए पास का लैंडमार्क भेजें, या यहाँ अपनी लोकेशन शेयर करें। कुछ जोड़ना न हो तो सब हो गया है।', ta: 'கூரியர் உங்கள் வீட்டைக் கண்டுபிடிக்க, அருகிலுள்ள அடையாளத்தை அனுப்புங்கள் அல்லது இங்கே இருப்பிடத்தைப் பகிருங்கள். சேர்க்க எதுவும் இல்லை என்றால், எல்லாம் முடிந்தது.' },
+  locationRead: { en: 'Thank you. Your location gives this exact code for the courier: {v}.', hinglish: 'Dhanyavaad. Aapki location ka courier ke liye exact code hai: {v}.', hi: 'धन्यवाद। आपकी लोकेशन का कूरियर के लिए सटीक कोड है: {v}।', ta: 'நன்றி. கூரியருக்கான உங்கள் இருப்பிடத்தின் துல்லியமான குறியீடு: {v}.' },
+  locationFar: { en: 'This location is far from {city}, where the parcel is going. Please share it when you are at the delivery address, or send a landmark.', hinglish: 'Yeh location {city} se door hai, jahan parcel jaana hai. Delivery address par hone par share karein, ya landmark bhejein.', hi: 'यह लोकेशन {city} से दूर है, जहाँ पार्सल जाना है। डिलीवरी के पते पर होने पर शेयर करें, या लैंडमार्क भेजें।', ta: 'இந்த இருப்பிடம் பார்சல் செல்ல வேண்டிய {city} நகரிலிருந்து தொலைவில் உள்ளது. டெலிவரி முகவரியில் இருக்கும்போது பகிருங்கள், அல்லது அடையாளத்தை அனுப்புங்கள்.' },
   lineSlot: { en: 'Delivery: {v}', hinglish: 'Delivery: {v}', hi: 'डिलीवरी: {v}', ta: 'டெலிவரி: {v}' },
   linePrepaid: { en: 'Payment: online, Rs {v}, by a payment link', hinglish: 'Payment: online, Rs {v}, payment link se', hi: 'भुगतान: ऑनलाइन, ₹{v}, पेमेंट लिंक से', ta: 'கட்டணம்: ஆன்லைன், ரூ {v}, பேமெண்ட் லிங்க் மூலம்' },
   yesNo: { en: 'Is this correct? Reply YES, or tell me what to change.', hinglish: 'Kya yeh sahi hai? HAAN likhein, ya batayein kya badalna hai.', hi: 'क्या यह सही है? हाँ लिखें, या बताएँ क्या बदलना है।', ta: 'இது சரியா? ஆம் என அனுப்புங்கள், அல்லது என்ன மாற்ற வேண்டும் என்று சொல்லுங்கள்.' },
@@ -117,12 +123,15 @@ export function opening(l: Lang, n: Ndr, tone: 'friendly' | 'formal'): string {
   const v = vars(n);
   return `${say(l, tone === 'formal' ? 'helloFormal' : 'hello', v)}\n${say(l, key in M ? key : 'open_CUSTOMER_NOT_REACHABLE', v)}\n${say(l, 'optHint')}`;
 }
-export function proposal(l: Lang, n: Ndr, d: Draft): string {
+/** `failed` is set for a last-chance parcel and invites a backup number. */
+export function proposal(l: Lang, n: Ndr, d: Draft, contact?: string, failed?: number): string {
   if (d.rto) return say(l, d.rto === 'not_ordered' ? 'askRtoNotOrdered' : 'askRto', vars(n));
   const lines = [say(l, 'please')];
   if (d.address) lines.push(say(l, 'lineAddress', { v: addressText(d.address, l) }));
   if (d.prepaid) lines.push(say(l, 'linePrepaid', { v: n.cod_amount }));
   if (d.date && d.slot) lines.push(say(l, 'lineSlot', { v: when(l, d.date, d.slot) }));
+  if (contact) lines.push(say(l, 'lineContact', { v: contact.slice(-4) }));
   lines.push(say(l, 'yesNo'));
+  if (failed && !contact && d.date) lines.push(say(l, 'askContact', { n: failed }));
   return lines.join('\n');
 }

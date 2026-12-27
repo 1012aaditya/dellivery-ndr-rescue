@@ -13,7 +13,7 @@ const OUT = { reattempt: 're-attempt booked', address_update: 'address updated',
 const EVENT = {
   ndr_received: 'NDR received', conversation_started: 'Agent sent the first message', customer_message: 'Customer replied', understood: 'Agent read the reply', proposal_sent: 'Agent read the details back', customer_confirmed: 'Customer confirmed',
   pincode_checked: 'Pincode checked', reattempt_scheduled: 'TMS: re-attempt booked', address_updated: 'TMS: address updated', prepaid_link_sent: 'TMS: payment link sent', rto_confirmed: 'TMS: return confirmed', opted_out_in_tms: 'TMS: opt-out recorded',
-  voice_note_typed: 'Desk typed the voice note', tms_retry: 'TMS call retried', tms_write_queued: 'TMS write waiting, will retry', tms_write_rejected: 'TMS refused the write', tms_write_skipped: 'Write skipped, TMS already had it', handed_to_ops: 'Handed to the desk', human_takeover: 'Person took over',
+  location_shared: 'Customer shared a location', backup_contact: 'Customer gave a backup number', voice_note_typed: 'Desk typed the voice note', tms_retry: 'TMS call retried', tms_write_queued: 'TMS write waiting, will retry', tms_write_rejected: 'TMS refused the write', tms_write_skipped: 'Write skipped, TMS already had it', handed_to_ops: 'Handed to the desk', human_takeover: 'Person took over',
   returned_to_agent: 'Handed back to the agent', ops_message: 'Desk sent a message', ops_action: 'Desk action', reminder_sent: 'Reminder sent', opted_out: 'Customer opted out', closed_politely: 'Agent closed politely', contact_blocked: 'Not contacted', llm_used: 'Language model asked',
 };
 const fmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -55,14 +55,14 @@ async function list() {
   for (const k of ['q', 'view', 'reason', 'brand', 'lang']) if ($(k).value) p.set(k, $(k).value);
   const r = await api('list?' + p);
   const v = $('view').value;
-  opts($('view'), 'All conversations', Object.entries(STATUS).map(([k, t]) => [k, `${t} (${r.counts[k] ?? 0})`]));
+  opts($('view'), 'All conversations', [['last', 'Last chance (failed twice or more)'], ...Object.entries(STATUS).map(([k, t]) => [k, `${t} (${r.counts[k] ?? 0})`])]);
   $('view').value = v;
   $('range').textContent = r.total ? `${offset + 1} to ${offset + r.rows.length} of ${r.total}` : '';
   $('prev').disabled = !offset; $('next').disabled = offset + 50 >= r.total;
   const focused = document.activeElement?.dataset?.awb;
   $('rows').replaceChildren(...(r.rows.length ? r.rows.map((x) => {
     const b = el('button', { class: 'row' + (x.id && x.id === open ? ' on' : ''), 'data-awb': x.awb, onclick: () => pick(x) },
-      el('div', { class: 'a' }, el('b', {}, x.name), el('time', {}, when(Math.max(x.last_in ?? 0, x.last_out ?? 0) || x.attempted_at))),
+      el('div', { class: 'a' }, el('b', {}, x.name, x.last_chance ? el('span', { class: 'tag last' }, 'Last chance') : ''), el('time', {}, when(Math.max(x.last_in ?? 0, x.last_out ?? 0) || x.attempted_at))),
       el('div', { class: 'l' }, `${x.awb} · ${x.brand} · ${REASON[x.reason] ?? x.reason}`),
       el('div', { class: 'b' }, el('span', { class: 'l' }, x.needs || outcome(x.outcome) || x.last || x.city), el('span', { class: 'tag ' + (x.status ?? '') }, STATUS[x.status ?? 'uncontacted'])));
     return b;
@@ -107,7 +107,7 @@ async function conv() {
   const done = c.status === 'opted_out';
   const human = c.status === 'human';
   $('mid').replaceChildren(
-    el('div', { id: 'chead' }, el('h2', {}, n.customer.name), el('span', { class: 'tag ' + c.status }, STATUS[c.status]), el('span', {}, LANG[c.lang]), el('a', { href: d.chat_url, target: '_blank', rel: 'noopener' }, 'Open customer chat'),
+    el('div', { id: 'chead' }, el('h2', {}, n.customer.name), c.last_chance && el('span', { class: 'tag last' }, 'Last chance'), el('span', { class: 'tag ' + c.status }, STATUS[c.status]), el('span', {}, LANG[c.lang]), el('a', { href: d.chat_url, target: '_blank', rel: 'noopener' }, 'Open customer chat'),
       !done && el('button', { class: 'sp' + (human ? '' : ' p'), onclick: () => act(human ? 'release' : 'takeover') }, human ? 'Hand back to agent' : 'Take over')),
     c.needs ? el('div', { id: 'why' }, 'Why it is here: ' + c.needs) : '',
     el('div', { id: 'log' }, d.messages.map((m) => el('div', { class: 'm ' + m.author }, m.media && attachment(m), m.text, el('small', {}, `${{ agent: 'Agent', ops: 'Desk', customer: 'Customer' }[m.author]}, ${when(m.at)}`)))),
@@ -127,7 +127,7 @@ async function conv() {
   $('right').replaceChildren(
     el('div', { class: 'sec' }, el('h3', {}, 'Shipment ' + n.awb), el('dl', {}, ...[
       ['Brand', n.brand], ['Items', n.items.map((i) => `${i.name} x${i.qty}`).join(', ')], ['Failed because', REASON[n.reason_code] ?? n.reason_code], ['Courier note', n.courier_remark], ['Attempt', `${n.attempt_no}, ${when(n.attempted_at)}`],
-      ['Payment', `${s.payment_mode ?? n.payment_mode}, ₹${n.cod_amount}`], ['Address', [a.line1, a.landmark, a.city, a.pincode].filter(Boolean).join(', ')], ['TMS status', s.status ?? 'NDR'], ['Next attempt', s.next_attempt ? `${s.next_attempt.date}, ${s.next_attempt.slot}` : 'none'], ['Outcome', outcome(c.outcome) || 'none yet'],
+      ['Payment', `${s.payment_mode ?? n.payment_mode}, ₹${n.cod_amount}`], ['Address', [a.line1, a.landmark, a.city, a.pincode].filter(Boolean).join(', ')], ['Exact place', c.place ? `${c.place.lat.toFixed(5)}, ${c.place.lon.toFixed(5)} (from the DIGIPIN)` : 'not shared'], ['Backup number', c.contact ?? 'none'], ['TMS status', s.status ?? 'NDR'], ['Next attempt', s.next_attempt ? `${s.next_attempt.date}, ${s.next_attempt.slot}` : 'none'], ['Outcome', outcome(c.outcome) || 'none yet'],
     ].flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
     done ? '' : el('div', { class: 'sec' }, el('h3', {}, 'Write to the TMS'),
       el('div', { class: 'act' }, day, slot, el('button', { onclick: () => write('reattempt', { date: day.value, slot: slot.value }) }, 'Book re-attempt')),

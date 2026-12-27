@@ -41,6 +41,10 @@ export const config = {
   autoContactMaxAgeHours: num(env.AUTO_CONTACT_MAX_AGE_H, 12),
   reminderAfterMin: num(env.REMINDER_AFTER_MIN, 120),
   opsAfterReminderMin: num(env.OPS_AFTER_REMINDER_MIN, 120),
+  /** From this failed attempt on, a parcel is a last chance: stricter read-back, and a person steps in sooner. */
+  lastChanceFrom: num(env.LAST_CHANCE_FROM, 2),
+  /** Silence before the reminder, and again before the desk, for a last-chance parcel. */
+  lastChanceWaitMin: num(env.LAST_CHANCE_WAIT_MIN, 60),
   quietStart: num(env.QUIET_START, 21),
   quietEnd: num(env.QUIET_END, 8),
 };

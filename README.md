@@ -33,7 +33,7 @@ cp .env.example .env    # fill in OPS_PASSWORD and TMS_API_KEY
 node --env-file=.env src/server.ts
 ```
 
-`npm test` runs 84 tests. `npm run eval` replays the 300 samples.
+`npm test` runs 93 tests. `npm run eval` replays the 300 samples.
 
 ## How it works
 
@@ -56,6 +56,7 @@ flowchart LR
 | `src/writes.ts` | Outbox: stores the write and its key first, then sends it, and checks the result |
 | `src/nlu.ts`, `src/address.ts` | Reads days, slots, refusals and addresses in four languages, on our own server |
 | `src/llm.ts`, `src/pii.ts` | The fallback classifier, and the masking in front of it |
+| `src/digipin.ts` | India Post location codes, both ways |
 | `src/media.ts`, `public/attach.js` | Photos and voice notes: reading signs, checking files, deleting them |
 | `src/agent.ts` | The conversation: ask, read back, confirm, write, remind once, hand over |
 | `src/jobs.ts` | Polling, first contact, reminders, outbox retries |
@@ -71,6 +72,25 @@ Three things about the TMS that its docs do not say, found by testing it:
 - An idempotency key is shared by the whole account, and the body is ignored on a replay. A key made from the AWB alone would return the old booking when a customer changes the slot.
 - Updating the address or the payment mode does not close the NDR. So the agent goes on to ask for a slot.
 - After an opt-out, every other write is refused.
+
+### Last-chance parcels
+
+A parcel that failed twice is close to being lost. ClickPost, a delivery software company, [reports](https://www.clickpost.ai/blog/ndr-failed-delivery-statistics-india) that 45.5% of its customers' parcels go back after a second failure and 88.5% after three or more. In the sample pack 1,015 of 2,000 NDRs are at their second failure. For these:
+
+- The agent contacts them first and reads back the full address with the slot, even when the address was not the problem.
+- It invites a second phone number in the same message ("YES 98XXXXXXXX"). The number travels to the TMS in the booking note. The chat shows only its last four digits.
+- After the booking is safe, it asks once for a landmark or a location.
+- Silence brings a reminder after 1 hour and a person after 2, instead of 2 and 4. The console marks these parcels and puts them on top.
+
+None of this blocks a booking: a plain "yes" still books at once. `LAST_CHANCE_FROM` and `LAST_CHANCE_WAIT_MIN` change the rule.
+
+### Exact location code
+
+The pin button asks if the customer is at the delivery address, reads the phone's position, and turns it into a [DIGIPIN](https://github.com/INDIAPOST-gov/digipin), India Post's open ten-character code for a square of about 4 m by 4 m. After the customer's yes it goes to the TMS at the end of the landmark, because the address has no field for it. Customers can also type a DIGIPIN they already know.
+
+- The code is calculated on our server with India Post's published method. The tests compare it with results from the official code.
+- A phone is less exact than the code: often 5 to 20 metres. A position worse than 100 metres is refused, and so is one more than 60 km from the parcel's city.
+- We keep the code, not the coordinates. Codes and coordinates are masked before an LLM call and in logs. The phone's own location service, usually Google's or Apple's, finds the position, and we cannot change that.
 
 ### Photos and voice notes
 

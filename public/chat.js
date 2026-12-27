@@ -33,7 +33,7 @@ async function load() {
   if (key === shown) return;
   shown = key;
   $('log').replaceChildren(...c.messages.map(bubble), ...(c.status === 'opted_out' ? [note('You opted out. No more messages will be sent here.')] : []));
-  for (const k of ['t', 's', 'cam', 'mic']) $(k).disabled = c.status === 'opted_out';
+  for (const k of ['t', 's', 'cam', 'mic', 'loc']) $(k).disabled = c.status === 'opted_out';
   $('log').scrollTop = $('log').scrollHeight;
 }
 
@@ -49,7 +49,7 @@ async function send(bubbleOf, url, options, restore) {
     try {
       const r = await fetch(url, { method: 'POST', ...options });
       ok = r.ok;
-      if (r.status === 429 || r.status === 413 || r.status === 415) break;
+      if (r.status === 429 || r.status === 413 || r.status === 415 || r.status === 422) break;
     } catch { /* retry */ }
     if (!ok) await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
   }

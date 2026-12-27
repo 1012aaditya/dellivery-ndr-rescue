@@ -20,6 +20,7 @@ The order matters: fix it, explain it in plain words, size it, prevent it, and b
 | Fixed sentences, not generated ones | A promise of a refund is impossible, not just unlikely | It sounds less natural |
 | Always read back and wait for yes | Double or wrong bookings cost more than one extra message | One more step for the customer |
 | SQLite on one machine | Nothing to set up, and a crash loses nothing | No horizontal scaling. Move to Postgres before adding a second machine |
+| Extras for last-chance parcels come after the booking | A question before it could lose the booking | Some customers will skip the landmark |
 | Signs are read on the customer's phone, voice notes by the desk | No photo or recording reaches an AI vendor | About 7 to 9 MB of reader files on the first photo, and a voice note without words waits for a person |
 | Web chat, not WhatsApp | Approval takes longer than the placement | The real channel is still to prove |
 

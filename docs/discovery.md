@@ -40,7 +40,7 @@ Guardrails, where the target is zero: double bookings, messages after STOP, prom
 
 ## Scope
 
-**In the pilot:** all five failure reasons; English, Hinglish, Hindi and Tamil; new slot, address fix, switch to prepaid, return; one reminder; STOP; desk console with takeover; per-brand tone, languages and allowed actions; a photo of a sign as the landmark, and voice notes.
+**In the pilot:** all five failure reasons; English, Hinglish, Hindi and Tamil; new slot, address fix, switch to prepaid, return; one reminder; STOP; desk console with takeover; per-brand tone, languages and allowed actions; a photo of a sign as the landmark, and voice notes; an exact location code (DIGIPIN); stricter handling of parcels that failed twice.
 
 **Not in the pilot, and why:**
 
@@ -58,6 +58,8 @@ Guardrails, where the target is zero: double bookings, messages after STOP, prom
 | Webhook drops events | We poll anyway. The webhook only makes it faster |
 | Agent misreads a message | Nothing is written until the customer confirms the read-back. After three misses a person takes over |
 | Personal data reaches an AI vendor | Names, phones, pincodes and addresses are masked first. Addresses are parsed on our own server |
+| A parcel at its second failure is lost | Full address read back, a backup number, a landmark or location, and a person after two hours of silence |
+| A location shared from the office sends the courier there | The page asks first, positions far from the city or not exact are refused, and the customer confirms the address |
 | A photo or voice note holds an address that masking cannot see | Neither goes to an AI service. Signs are read in the customer's browser, voice notes are heard by the desk. Files are deleted after 7 days |
 | Customer keeps the slot but is not home | Not solved in week 1. We measure it, then decide on a same-day reminder |
 | Night-time messages | No automatic messages between 9 pm and 8 am, so the 30-minute target applies to the daytime only |
