@@ -3,10 +3,11 @@ services:
     name: dellivery-ndr-rescue
     runtime: docker
     region: singapore
-    # Smallest paid size. The free plan sleeps and has no disk, which would stop reminders and lose conversations.
-    plan: 0.5c-512mb
+    # Free plan: sleeps after 15 idle minutes and has no disk, so each start is a clean demo on a new sandbox tenant.
+    # To run it for real, set `plan: 0.5c-512mb` and add:
+    #   disk: { name: data, mountPath: /data, sizeGB: 1 }
+    plan: free
     healthCheckPath: /healthz
-    disk: { name: data, mountPath: /data, sizeGB: 1 }
     envVars:
       - { key: EVAL_HOOKS, value: "1" }
       - { key: DB_PATH, value: /data/app.db }

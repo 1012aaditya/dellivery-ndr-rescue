@@ -98,6 +98,8 @@ One container, one volume. It must be a single machine that does not sleep, beca
 
 **Render:** [open the deploy page](https://render.com/deploy?repo=https://github.com/1012aaditya/dellivery-ndr-rescue) and approve. `render.yaml` sets everything: passwords are generated, and the app creates its own sandbox tenant on the first start. The console password is `OPS_PASSWORD` under Environment. Add `ANTHROPIC_API_KEY` there to turn on the model.
 
+The file uses Render's free plan. That is enough to try the hooks, not to run a pilot: the app sleeps after 15 idle minutes, the first call after that waits about a minute, reminders stop meanwhile, and each start begins with an empty database and a new sandbox tenant. `render.yaml` shows the two lines that make it always on and keep the data.
+
 **Fly.io:**
 
 ```sh
