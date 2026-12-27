@@ -5,7 +5,7 @@ import { clock, quietNow } from './time.ts';
 import { drainOutbox, tmsFor } from './writes.ts';
 import { log } from './pii.ts';
 
-export const live = config.tms.apiKey ? ensureTenant(config.tms.apiKey, 'live') : null;
+export let live = config.tms.apiKey ? ensureTenant(config.tms.apiKey, 'live') : null;
 const kv = (k: string) => get('SELECT v FROM kv WHERE k=?', k)?.v as string | undefined;
 const setKv = (k: string, v: string) => run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v);
 export const syncState = { page: 0, total: 0, lastOk: 0, lastError: '' };
@@ -67,11 +67,32 @@ function every(ms: number, name: string, fn: () => Promise<unknown>) {
   void tick();
   return () => { stopped = true; };
 }
+/** Finds the sandbox tenant this deployment works on, or creates it on the very first start. Only the poll job calls this. */
+export async function connect() {
+  if (live || !config.tms.autoTenant) return;
+  let key = kv('sandbox_key');
+  if (!key) {
+    const r = await fetch(config.tms.baseUrl + '/v1/sandbox/tenants', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'ndr-rescue-live' }), signal: AbortSignal.timeout(20_000) });
+    key = ((await r.json().catch(() => ({}))) as { api_key?: string }).api_key;
+    if (!key) throw new Error(`the TMS did not create a tenant (HTTP ${r.status})`);
+    setKv('sandbox_key', key);
+    log('info', 'sandbox tenant created');
+  }
+  live = ensureTenant(key, 'live');
+}
+let hooked = false;
+async function registerWebhook() {
+  if (hooked || !live || !config.publicUrl || !config.webhookSecret) return;
+  hooked = true;
+  try { await tmsFor(live).registerWebhook(`${config.publicUrl}/webhooks/tms/${config.webhookSecret}`); } catch (e) { hooked = false; throw e; }
+}
 export function startJobs() {
   every(3000, 'outbox', () => drainOutbox(onOutboxDone));
   every(20_000, 'reminders', async () => { if (!quietNow(config.quietStart, config.quietEnd)) await runReminders(); });
-  every(60_000, 'poll', poll);
+  every(60_000, 'poll', async () => {
+    await connect();
+    void registerWebhook().catch((e) => log('warn', 'webhook registration failed, polling continues', { error: e.message }));
+    await poll();
+  });
   every(15_000, 'auto contact', autoContact);
-  if (live && config.publicUrl && config.webhookSecret)
-    tmsFor(live).registerWebhook(`${config.publicUrl}/webhooks/tms/${config.webhookSecret}`).catch((e) => log('warn', 'webhook registration failed, polling continues', { error: e.message }));
 }

@@ -24,7 +24,7 @@ const sim = createSim({ p500: 0.05, loseReply: 0.2, perMinute: 1e9 });
 const tms = await sim.listen(0);
 const port = await free(3000);
 const base = `http://localhost:${port}`;
-const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development', DB_PATH: join(dir, 'app.db'), PORT: String(port), TMS_BASE_URL: `http://localhost:${tms}`, TMS_API_KEY: 'demo', TMS_RATE_PER_MIN: '100000', EVAL_HOOKS: '1', AUTO_CONTACT: '0', PUBLIC_URL: '', OPS_PASSWORD: '' };
+const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development', DB_PATH: join(dir, 'app.db'), PORT: String(port), TMS_BASE_URL: `http://localhost:${tms}`, TMS_API_KEY: 'demo', TMS_RATE_PER_MIN: '100000', EVAL_HOOKS: '1', AUTO_CONTACT: '0', PUBLIC_URL: '', RENDER_EXTERNAL_URL: '', OPS_PASSWORD: '' };
 delete env.ANTHROPIC_API_KEY;
 const app = spawn(process.execPath, ['src/server.ts'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 const stop = () => { app.kill(); rmSync(dir, { recursive: true, force: true }); process.exit(); };

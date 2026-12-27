@@ -3,15 +3,15 @@ services:
     name: dellivery-ndr-rescue
     runtime: docker
     region: singapore
-    # The free plan sleeps and has no disk, which would stop reminders and lose conversations.
-    plan: starter
+    # Smallest paid size. The free plan sleeps and has no disk, which would stop reminders and lose conversations.
+    plan: 0.5c-512mb
     healthCheckPath: /healthz
     disk: { name: data, mountPath: /data, sizeGB: 1 }
     envVars:
       - { key: EVAL_HOOKS, value: "1" }
       - { key: DB_PATH, value: /data/app.db }
+      # Creates its own sandbox tenant on the first start. Set TMS_API_KEY to use an existing one.
+      - { key: TMS_AUTO_TENANT, value: "1" }
       - { key: OPS_PASSWORD, generateValue: true }
       - { key: WEBHOOK_SECRET, generateValue: true }
-      - { key: PUBLIC_URL, sync: false }
-      - { key: TMS_API_KEY, sync: false }
-      - { key: ANTHROPIC_API_KEY, sync: false }
+      # Optional: add ANTHROPIC_API_KEY in the dashboard to turn on the model for messages the rules cannot read.

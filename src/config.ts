@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const env = process.env;
@@ -6,13 +7,17 @@ const num = (v: string | undefined, d: number) => (v === undefined || v === '' ?
 export const config = {
   port: num(env.PORT, 3000),
   dbPath: env.DB_PATH ?? 'data/app.db',
-  publicUrl: env.PUBLIC_URL ?? '',
+  /** Render sets RENDER_EXTERNAL_URL by itself. */
+  publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
   opsPassword: env.OPS_PASSWORD ?? '',
-  webhookSecret: env.WEBHOOK_SECRET ?? '',
+  /** Hashed because it goes into a URL path, and hosts generate secrets with slashes in them. */
+  webhookSecret: env.WEBHOOK_SECRET ? createHash('sha256').update(env.WEBHOOK_SECRET).digest('hex') : '',
   evalHooks: env.EVAL_HOOKS === '1',
   tms: {
     baseUrl: (env.TMS_BASE_URL ?? 'https://d2fx6o52qv8n2b.cloudfront.net').replace(/\/$/, ''),
     apiKey: env.TMS_API_KEY ?? '',
+    /** Without a key: create a sandbox tenant on first start and keep its key in the database. */
+    autoTenant: env.TMS_AUTO_TENANT === '1',
     perMinute: num(env.TMS_RATE_PER_MIN, 30),
     timeoutMs: num(env.TMS_TIMEOUT_MS, 8000),
     backoffMs: num(env.TMS_BACKOFF_MS, 300),

@@ -31,7 +31,7 @@ cp .env.example .env    # fill in OPS_PASSWORD and TMS_API_KEY
 node --env-file=.env src/server.ts
 ```
 
-`npm test` runs 75 tests. `npm run eval` replays the 300 samples.
+`npm test` runs 76 tests. `npm run eval` replays the 300 samples.
 
 ## How it works
 
@@ -96,6 +96,10 @@ The second call returns after the TMS write is finished. If the TMS stays down f
 
 One container, one volume. It must be a single machine that does not sleep, because SQLite, polling and reminders live inside it.
 
+**Render:** [open the deploy page](https://render.com/deploy?repo=https://github.com/1012aaditya/dellivery-ndr-rescue) and approve. `render.yaml` sets everything: passwords are generated, and the app creates its own sandbox tenant on the first start. The console password is `OPS_PASSWORD` under Environment. Add `ANTHROPIC_API_KEY` there to turn on the model.
+
+**Fly.io:**
+
 ```sh
 fly launch --copy-config --no-deploy        # pick a name
 fly volumes create data --region bom --size 1
@@ -103,8 +107,6 @@ fly secrets set OPS_PASSWORD=... TMS_API_KEY=... WEBHOOK_SECRET=$(openssl rand -
 fly secrets set ANTHROPIC_API_KEY=...       # optional
 fly deploy --ha=false
 ```
-
-For Render, create a Blueprint from this repo; `render.yaml` has the rest.
 
 ## Known limits
 
