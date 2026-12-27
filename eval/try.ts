@@ -10,11 +10,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSim } from '../sim/tms-sim.ts';
 
-const free = (port: number): Promise<number> => new Promise((ok) => {
+const opens = (port: number, host: string) => new Promise<boolean>((ok) => {
   const s = createServer();
-  s.once('error', () => ok(free(port + 1)));
-  s.listen(port, () => s.close(() => ok(port)));
+  s.once('error', (e: NodeJS.ErrnoException) => ok(e.code !== 'EADDRINUSE'));
+  s.listen({ port, host, exclusive: true }, () => s.close(() => ok(true)));
 });
+/** The next port nobody uses, on any of the addresses "localhost" can mean. */
+async function free(port: number): Promise<number> {
+  for (; ; port++) if (await opens(port, '0.0.0.0') && await opens(port, '127.0.0.1') && await opens(port, '::1')) return port;
+}
 const dir = mkdtempSync(join(tmpdir(), 'ndr-try-'));
 const sim = createSim({ p500: 0.05, loseReply: 0.2, perMinute: 1e9 });
 const tms = await sim.listen(0);
