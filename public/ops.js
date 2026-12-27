@@ -13,7 +13,7 @@ const OUT = { reattempt: 're-attempt booked', address_update: 'address updated',
 const EVENT = {
   ndr_received: 'NDR received', conversation_started: 'Agent sent the first message', customer_message: 'Customer replied', understood: 'Agent read the reply', proposal_sent: 'Agent read the details back', customer_confirmed: 'Customer confirmed',
   pincode_checked: 'Pincode checked', reattempt_scheduled: 'TMS: re-attempt booked', address_updated: 'TMS: address updated', prepaid_link_sent: 'TMS: payment link sent', rto_confirmed: 'TMS: return confirmed', opted_out_in_tms: 'TMS: opt-out recorded',
-  tms_retry: 'TMS call retried', tms_write_queued: 'TMS write waiting, will retry', tms_write_rejected: 'TMS refused the write', tms_write_skipped: 'Write skipped, TMS already had it', handed_to_ops: 'Handed to the desk', human_takeover: 'Person took over',
+  voice_note_typed: 'Desk typed the voice note', tms_retry: 'TMS call retried', tms_write_queued: 'TMS write waiting, will retry', tms_write_rejected: 'TMS refused the write', tms_write_skipped: 'Write skipped, TMS already had it', handed_to_ops: 'Handed to the desk', human_takeover: 'Person took over',
   returned_to_agent: 'Handed back to the agent', ops_message: 'Desk sent a message', ops_action: 'Desk action', reminder_sent: 'Reminder sent', opted_out: 'Customer opted out', closed_politely: 'Agent closed politely', contact_blocked: 'Not contacted', llm_used: 'Language model asked',
 };
 const fmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -84,6 +84,14 @@ function detail(e) {
   if (e.type === 'understood') return Object.entries(d).map(([k, v]) => (v === true ? k : `${k}: ${v}`)).join(', ');
   return Object.entries(d).filter(([, v]) => v !== false && v !== '' && v != null).map(([k, v]) => (v === true ? k : `${k.replaceAll('_', ' ')}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)).join(', ');
 }
+function heardForm(m) {
+  const i = el('input', { 'aria-label': 'What the voice note says', placeholder: 'Type what the customer says' });
+  return el('form', { class: 'heard', onsubmit: async (e) => { e.preventDefault(); if (i.value.trim()) { const text = i.value.trim(); i.blur(); await act('heard', { message: m.id, text }); } } }, i, el('button', { class: 'p' }, 'Give to agent'));
+}
+function attachment(m) {
+  if (m.media.kind === 'voice') return el('div', { class: 'med' }, el('b', {}, 'Voice note'), el('audio', { controls: true, preload: 'none', src: m.media.url }), m.text ? 'Says: ' : heardForm(m));
+  return el('div', { class: 'med' }, el('a', { href: m.media.url, target: '_blank', rel: 'noopener' }, el('img', { src: m.media.url, alt: 'Photo from the customer' })), m.text ? 'Sign: ' : 'No sign text came with it.');
+}
 async function conv() {
   if (!open) return;
   const id = open;
@@ -92,7 +100,7 @@ async function conv() {
   const key = JSON.stringify([d.conv, d.messages.length, d.timeline.length, d.ship]);
   if (key === lastConv) return;
   // Do not redraw a form the person is filling in.
-  if (lastConv && $('right').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  if (lastConv && document.activeElement.closest('#right, .heard') && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
   lastConv = key;
   const c = d.conv, n = d.ndr, s = d.ship ?? {}, a = s.address ?? n.address;
   const draft = $('rt')?.value ?? '';
@@ -102,7 +110,7 @@ async function conv() {
     el('div', { id: 'chead' }, el('h2', {}, n.customer.name), el('span', { class: 'tag ' + c.status }, STATUS[c.status]), el('span', {}, LANG[c.lang]), el('a', { href: d.chat_url, target: '_blank', rel: 'noopener' }, 'Open customer chat'),
       !done && el('button', { class: 'sp' + (human ? '' : ' p'), onclick: () => act(human ? 'release' : 'takeover') }, human ? 'Hand back to agent' : 'Take over')),
     c.needs ? el('div', { id: 'why' }, 'Why it is here: ' + c.needs) : '',
-    el('div', { id: 'log' }, d.messages.map((m) => el('div', { class: 'm ' + m.author }, m.text, el('small', {}, `${{ agent: 'Agent', ops: 'Desk', customer: 'Customer' }[m.author]}, ${when(m.at)}`)))),
+    el('div', { id: 'log' }, d.messages.map((m) => el('div', { class: 'm ' + m.author }, m.media && attachment(m), m.text, el('small', {}, `${{ agent: 'Agent', ops: 'Desk', customer: 'Customer' }[m.author]}, ${when(m.at)}`)))),
     el('div', { id: 'msg', role: 'alert' }),
     human ? el('form', { id: 'reply', onsubmit: async (e) => { e.preventDefault(); const text = $('rt').value.trim(); if (!text) return; $('rt').value = ''; const r = await act('message', { text }); if (r.error) $('rt').value = text; } }, el('textarea', { id: 'rt', 'aria-label': 'Message to customer', placeholder: 'Write to the customer' }), el('button', { class: 'p' }, 'Send')) : '',
   );

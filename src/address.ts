@@ -95,7 +95,8 @@ export function parseAddress(raw: string, opts: { expectPin?: boolean; isNoise?:
       else if (before && !(TALK.test(before) && !/\d/.test(before)) && !/^(?:it is|is|its|it's|hai|and|the)$/i.test(before)) line.push(before);
       const cue = pre[1]!.toLowerCase();
       const lm = tidy(pre[2]!).replace(/^(?:the|a|an) /i, '');
-      out.landmark = /^opp|^behind/.test(cue) ? `${cue.startsWith('opp') ? 'Opposite' : 'Behind'} ${lm}` : lm;
+      const mark = /^opp|^behind/.test(cue) ? `${cue.startsWith('opp') ? 'Opposite' : 'Behind'} ${lm}` : lm;
+      out.landmark = out.landmark ? `${out.landmark}, ${mark}` : mark;
       continue;
     }
     const end = CITY_END.exec(s);

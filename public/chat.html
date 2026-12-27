@@ -18,10 +18,26 @@ header b{display:block;font-size:16px}header small{color:#d3ebe6}
 .who{font-size:12px;font-weight:600;color:#075e54}
 .note{align-self:center;background:#fff6d6;border-radius:8px;padding:6px 12px;font-size:13px;text-align:center}
 #typing{padding:0 16px 8px;color:#4b5a61;font-size:13px;min-height:26px}
+form[hidden]{display:none!important}
 form{display:flex;gap:8px;padding:8px;background:#f0f2f5}
 input{flex:1;min-width:0;border:1px solid #c9d0d4;border-radius:22px;padding:11px 16px;font:inherit;background:#fff}
 button{border:0;border-radius:22px;background:#075e54;color:#fff;padding:0 18px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled,input:disabled{opacity:.55;cursor:default}
+form button.i{width:46px;height:46px;flex:none;padding:0;display:grid;place-items:center;background:none;color:#075e54}
+.i svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#att{background:#f0f2f5;padding:12px;display:grid;gap:10px;border-top:1px solid #d5dbde}
+#att[hidden]{display:none}
+#att img{max-width:100%;max-height:180px;border-radius:8px;justify-self:center}
+#att audio{width:100%}
+#att label{font-size:14px;font-weight:600;display:grid;gap:4px}
+#att label input{font-weight:400;border-radius:8px}
+#att p{margin:0;font-size:13px;color:#4b5a61}
+#att .row{display:flex;gap:8px;justify-content:flex-end}
+#att button{min-height:44px}
+#att button.x{background:#fff;color:#075e54;border:1px solid #c9d0d4}
+#rec{font-size:20px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
+.m img{display:block;max-width:100%;max-height:220px;border-radius:6px;margin-bottom:4px}
+.m audio{display:block;width:240px;max-width:100%;margin-bottom:4px}
 :focus-visible{outline:3px solid #34b7f1;outline-offset:1px}
 </style>
 </head>
@@ -30,8 +46,10 @@ button:disabled,input:disabled{opacity:.55;cursor:default}
 <header><i aria-hidden="true">D</i><div><b>Dellivery</b><small id="brand"></small></div></header>
 <div id="log" role="log" aria-live="polite"></div>
 <div id="typing" role="status"></div>
-<form id="f"><input id="t" autocomplete="off" maxlength="2000" aria-label="Message" placeholder="Message" required><button id="s">Send</button></form>
+<section id="att" hidden></section>
+<form id="f"><button type="button" class="i" id="cam" aria-label="Send a photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button type="button" class="i" id="mic" aria-label="Record a voice note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><input type="file" id="file" accept="image/*" hidden><input id="t" autocomplete="off" maxlength="2000" aria-label="Message" placeholder="Message" required><button id="s">Send</button></form>
 </main>
 <script src="/chat.js"></script>
+<script src="/attach.js"></script>
 </body>
 </html>

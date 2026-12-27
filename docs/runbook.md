@@ -6,6 +6,7 @@
 | "N writes waiting" stays above zero for 15 minutes | The TMS refuses or fails writes | Open the shipment. The timeline shows the error code. Tell the TMS team if it is `INTERNAL` |
 | "TMS refused the write" | The TMS said no for good, for example a pincode it does not serve | The conversation is with the desk. Fix it from the console |
 | Many conversations "Needs the desk: agent could not understand" | New wording, or the LLM is off | Check `/healthz` for `"llm": true`. Add the wording to `test/phrases.test.ts` and `src/nlu.ts` |
+| "Needs the desk: voice note to listen to" | A voice note came without words | Play it, type what the customer says, press **Give to agent**. The agent carries on |
 | A customer says the slot is wrong | See below | Fix the booking first, then look for the cause |
 
 ## A wrong re-attempt

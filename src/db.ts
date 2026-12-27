@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS conversations(
   needs TEXT, state TEXT, created_at INTEGER, last_in INTEGER, last_out INTEGER, reminded_at INTEGER, resolved_at INTEGER);
 CREATE INDEX IF NOT EXISTS conv_awb ON conversations(tenant, awb);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, conv TEXT, author TEXT, text TEXT, at INTEGER, client_id TEXT, UNIQUE(conv, client_id));
+CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, conv TEXT, msg INTEGER, kind TEXT, mime TEXT, bytes BLOB, at INTEGER);
+CREATE INDEX IF NOT EXISTS media_conv ON media(conv);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, tenant TEXT, awb TEXT, conv TEXT, at INTEGER, type TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS ev_awb ON events(tenant, awb);
 CREATE TABLE IF NOT EXISTS writes(

@@ -1,12 +1,14 @@
 import { serve } from '@hono/node-server';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie } from 'hono/cookie';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { allBrands, brandConfig, config } from './config.ts';
-import { ensureTenant, handleMessage, opsMessage, opsWrite, startConversation, takeover } from './agent.ts';
+import { ensureTenant, handleMessage, opsHeard, opsMessage, opsWrite, startConversation, takeover } from './agent.ts';
 import { all, convById, convByToken, get, messagesOf, ndrOf, saveShip, sha, shipOf, upsertShipment } from './db.ts';
+import { MAX_BYTES, MAX_PER_CHAT, loadMedia, mediaCount, mediaOf, sniff, stripJpeg, type MediaKind } from './media.ts';
 import { live, startJobs, syncState } from './jobs.ts';
 import { metrics } from './metrics.ts';
 import { log } from './pii.ts';
@@ -23,7 +25,10 @@ app.use('*', async (c, next) => {
   c.header('x-content-type-options', 'nosniff');
   c.header('referrer-policy', 'no-referrer');
   c.header('x-frame-options', 'DENY');
-  c.header('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
+  // The chat reads photos in the customer's browser, which needs WebAssembly. connect-src 'self' means the page cannot send a photo or recording anywhere but here.
+  const wasm = /^\/(c|ocr)\//.test(c.req.path) ? " 'wasm-unsafe-eval'" : '';
+  c.header('content-security-policy', `default-src 'self'; script-src 'self'${wasm}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'`);
+  c.header('permissions-policy', 'microphone=(self), camera=(self), geolocation=()');
 });
 app.onError((e, c) => {
   if (e instanceof TmsError) return c.json({ error: e.code, message: e.message }, e.status === 401 || e.status === 403 ? 401 : e.status === 404 ? 404 : 502);
@@ -31,7 +36,17 @@ app.onError((e, c) => {
   return c.json({ error: 'internal' }, 500);
 });
 app.get('/healthz', (c) => c.json({ ok: true, llm: config.llm.enabled, eval_hooks: config.evalHooks, tms_connected: !!syncState.lastOk }));
-for (const f of ['ops.js', 'chat.js']) { const body = file(f); app.get('/' + f, (c) => c.body(body, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' })); }
+for (const f of ['ops.js', 'chat.js', 'attach.js']) { const body = file(f); app.get('/' + f, (c) => c.body(body, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' })); }
+// The sign reader (Tesseract) and its language files, served from here so that the browser never talks to a CDN.
+const lib = (p: string) => new URL('../node_modules/' + p, import.meta.url);
+app.get('/ocr/:file', (c) => {
+  const f = c.req.param('file');
+  const from = /^(tesseract\.min|worker\.min)\.js$/.test(f) ? 'tesseract.js/dist/' + f
+    : /^tesseract-core[a-z-]*-lstm\.wasm\.js$/.test(f) ? 'tesseract.js-core/' + f
+    : /^(eng|hin|tam)\.traineddata\.gz$/.test(f) ? `@tesseract.js-data/${f.slice(0, 3)}/4.0.0_best_int/${f}` : null;
+  if (!from) return c.json({ error: 'not found' }, 404);
+  return c.body(readFileSync(lib(from)), 200, { 'content-type': f.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/octet-stream', 'cache-control': 'public, max-age=604800' });
+});
 app.get('/', page('ops.html'));
 app.get('/c/:token', page('chat.html'));
 
@@ -63,11 +78,42 @@ app.post('/webhooks/tms/:secret', async (c) => {
 });
 
 // ---- Customer chat. The random token in the link is the credential. ----
+const withMedia = (conv: string, url: (id: string) => string) => {
+  const media = mediaOf(conv);
+  return messagesOf(conv).map((m) => { const x = media.get(m.id); return { ...m, media: x && { kind: x.kind, url: url(x.id) } }; });
+};
+function sendMedia(c: Context, conv: string | null) {
+  const m = loadMedia(c.req.param('mid')!);
+  if (!m || (conv && m.conv !== conv)) return c.json({ error: 'not found' }, 404);
+  const h = { 'content-type': m.mime, 'cache-control': 'private, max-age=3600', 'accept-ranges': 'bytes' };
+  // Safari only plays audio from a server that answers range requests.
+  const r = /^bytes=(\d+)-(\d*)$/.exec(c.req.header('range') ?? '');
+  const from = Number(r?.[1]), to = Math.min(r?.[2] ? Number(r[2]) : Infinity, m.bytes.length - 1);
+  if (!r || from > to) return c.body(Buffer.from(m.bytes), 200, h);
+  return c.body(Buffer.from(m.bytes.subarray(from, to + 1)), 206, { ...h, 'content-range': `bytes ${from}-${to}/${m.bytes.length}` });
+}
+app.get('/api/chat/:token/media/:mid', (c) => {
+  const conv = convByToken(c.req.param('token'));
+  return conv ? sendMedia(c, conv.id) : c.json({ error: 'not found' }, 404);
+});
+app.post('/api/chat/:token/media', bodyLimit({ maxSize: MAX_BYTES + 20_000, onError: (c) => c.json({ error: 'too_large' }, 413) }), async (c) => {
+  const conv = convByToken(c.req.param('token'));
+  if (!conv) return c.json({ error: 'not found' }, 404);
+  const f = await c.req.formData().catch(() => null);
+  const file = f?.get('file'), kind = f?.get('kind') as MediaKind;
+  if (!(file instanceof File) || (kind !== 'photo' && kind !== 'voice')) return c.json({ error: 'file and kind are required' }, 400);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const mime = sniff(kind, bytes);
+  if (!mime) return c.json({ error: 'wrong_type' }, 415);
+  const clientId = String(f!.get('client_id') ?? '').slice(0, 64) || null;
+  if (mediaCount(conv.id) >= MAX_PER_CHAT && !get('SELECT 1 FROM messages WHERE conv=? AND client_id=?', conv.id, clientId)) return c.json({ error: 'too_many' }, 429);
+  return c.json({ replies: await handleMessage(conv.id, String(f!.get('text') ?? ''), clientId, { kind, mime, bytes: kind === 'photo' ? stripJpeg(bytes) : bytes, typed: f!.get('typed') === '1' }) });
+});
 app.get('/api/chat/:token', (c) => {
   const conv = convByToken(c.req.param('token'));
   if (!conv) return c.json({ error: 'not found' }, 404);
   const n = ndrOf(conv.tenant, conv.awb);
-  return c.json({ brand: n.brand, lang: conv.lang, status: conv.status, messages: messagesOf(conv.id).map((m) => ({ id: m.id, me: m.author === 'customer', author: m.author, text: m.text, at: m.at })) });
+  return c.json({ brand: n.brand, lang: conv.lang, status: conv.status, messages: withMedia(conv.id, (id) => `/api/chat/${conv.token}/media/${id}`).map((m) => ({ id: m.id, me: m.author === 'customer', author: m.author, text: m.text, at: m.at, media: m.media })) });
 });
 app.post('/api/chat/:token', async (c) => {
   const conv = convByToken(c.req.param('token'));
@@ -113,18 +159,19 @@ app.get('/api/ops/list', (c) => {
   const off = Math.max(0, Number(q('offset') ?? 0) || 0);
   const rows = all(
     `SELECT s.awb, s.brand, s.reason, s.city, s.attempted_at, json_extract(s.ndr,'$.customer.name') name, c.id, c.status, c.lang, c.outcome, c.needs, c.last_in, c.last_out,
-     (SELECT text FROM messages m WHERE m.conv=c.id ORDER BY m.id DESC LIMIT 1) last ${from}
+     (SELECT coalesce(nullif(text,''),'Sent a photo or voice note') FROM messages m WHERE m.conv=c.id ORDER BY m.id DESC LIMIT 1) last ${from}
      ORDER BY CASE c.status WHEN 'needs_ops' THEN 0 WHEN 'human' THEN 1 ELSE 2 END, max(coalesce(c.last_in,0), coalesce(c.last_out,0)) DESC, s.attempted_at DESC LIMIT 50 OFFSET ?`, ...p, off);
   const counts = Object.fromEntries(all(`SELECT coalesce(c.status,'uncontacted') k, count(*) n FROM shipments s LEFT JOIN conversations c ON c.tenant=s.tenant AND c.awb=s.awb AND c.rowid=(SELECT max(rowid) FROM conversations x WHERE x.tenant=s.tenant AND x.awb=s.awb) WHERE ${source === 'live' ? "s.tenant=? AND (c.id IS NULL OR c.source='live')" : 'c.source=?'} GROUP BY 1`, source === 'live' ? (live ?? '') : source).map((r) => [r.k, r.n]));
   return c.json({ rows, total: get(`SELECT count(*) n ${from}`, ...p)!.n, counts });
 });
+app.get('/api/ops/media/:mid', (c) => sendMedia(c, null));
 app.get('/api/ops/conversations/:id', (c) => {
   const v = convById(c.req.param('id'));
   if (!v) return c.json({ error: 'not found' }, 404);
   const n = ndrOf(v.tenant, v.awb);
   return c.json({
     conv: { id: v.id, awb: v.awb, status: v.status, lang: v.lang, outcome: v.outcome, needs: v.needs, source: v.source }, chat_url: `/c/${v.token}`, ndr: n, ship: shipOf(v.tenant, v.awb), brand: brandConfig(n.brand),
-    messages: messagesOf(v.id),
+    messages: withMedia(v.id, (id) => `/api/ops/media/${id}`),
     timeline: all('SELECT at,type,detail FROM events WHERE tenant=? AND awb=? ORDER BY id', v.tenant, v.awb).map((e) => ({ ...e, detail: JSON.parse(e.detail) })),
     writes: all('SELECT action,body,status,attempts,error,created_at,done_at FROM writes WHERE tenant=? AND awb=? ORDER BY id', v.tenant, v.awb),
   });
@@ -150,6 +197,7 @@ app.post('/api/ops/conversations/:id/:act', async (c) => {
   switch (c.req.param('act')) {
     case 'takeover': r = { status: (await takeover(v.id, true)).status }; break;
     case 'release': r = { status: (await takeover(v.id, false)).status }; break;
+    case 'heard': r = typeof b.text === 'string' && b.text.trim() ? await opsHeard(v.id, Number(b.message), b.text.trim()) : { error: 'Type what the customer says first.' }; break;
     case 'message': r = typeof b.text === 'string' && b.text.trim() ? await opsMessage(v.id, b.text.trim()) : { error: 'Write a message first.' }; break;
     case 'write': {
       const shapes: Record<string, (x: any) => Record<string, unknown> | null> = {

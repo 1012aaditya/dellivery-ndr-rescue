@@ -1,5 +1,5 @@
 /** Masking for anything that leaves the system (LLM prompts) or lands in logs. */
-export interface Known { name?: string; phone?: string; line1?: string; landmark?: string; pincode?: string }
+export interface Known { name?: string; phone?: string; line1?: string; landmark?: string | null; landmark_on_file?: string | null; pincode?: string }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ADDRESS_WORD =

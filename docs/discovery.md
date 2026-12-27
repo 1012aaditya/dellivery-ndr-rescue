@@ -40,7 +40,7 @@ Guardrails, where the target is zero: double bookings, messages after STOP, prom
 
 ## Scope
 
-**In the pilot:** all five failure reasons; English, Hinglish, Hindi and Tamil; new slot, address fix, switch to prepaid, return; one reminder; STOP; desk console with takeover; per-brand tone, languages and allowed actions.
+**In the pilot:** all five failure reasons; English, Hinglish, Hindi and Tamil; new slot, address fix, switch to prepaid, return; one reminder; STOP; desk console with takeover; per-brand tone, languages and allowed actions; a photo of a sign as the landmark, and voice notes.
 
 **Not in the pilot, and why:**
 
@@ -58,6 +58,7 @@ Guardrails, where the target is zero: double bookings, messages after STOP, prom
 | Webhook drops events | We poll anyway. The webhook only makes it faster |
 | Agent misreads a message | Nothing is written until the customer confirms the read-back. After three misses a person takes over |
 | Personal data reaches an AI vendor | Names, phones, pincodes and addresses are masked first. Addresses are parsed on our own server |
+| A photo or voice note holds an address that masking cannot see | Neither goes to an AI service. Signs are read in the customer's browser, voice notes are heard by the desk. Files are deleted after 7 days |
 | Customer keeps the slot but is not home | Not solved in week 1. We measure it, then decide on a same-day reminder |
 | Night-time messages | No automatic messages between 9 pm and 8 am, so the 30-minute target applies to the daytime only |
 
@@ -66,4 +67,5 @@ Guardrails, where the target is zero: double bookings, messages after STOP, prom
 1. **What is the 31% a share of?** Only 18% of COD parcels fail the first attempt, so 31% cannot be a share of all of them. We assume it is the share of NDRs that end in a return.
 2. Does STOP cover one parcel or every parcel to that phone number? We assume the phone number.
 3. When a customer pays online after a failed COD attempt, should the parcel wait for the payment? We assume it does not.
-4. May the agent message at night if the failed attempt was late in the evening? We assume no.
+4. May a speech service in India hear customers' voice notes, if it does not keep them? Until Legal agrees, the desk listens.
+5. May the agent message at night if the failed attempt was late in the evening? We assume no.

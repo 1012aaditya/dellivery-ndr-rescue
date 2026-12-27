@@ -2,6 +2,7 @@ import { brandConfig, config, type Action, type Lang } from './config.ts';
 import { all, convById, event, get, id, messagesOf, ndrOf, run, saveConv, saveShip, sha, shipOf, upsertShipment, withLock, type Address, type Conv, type Draft, type Ndr, type State } from './db.ts';
 import { CITY_BY_PREFIX, NO_LANDMARK, hasLandmarkCue, looksLikeAddress, mergeLine1, parseAddress, type AddrParts } from './address.ts';
 import { classify } from './llm.ts';
+import { cleanSign, saveMedia, type Media } from './media.ts';
 import { isScheduling, understand, type Nlu } from './nlu.ts';
 import { addressText, opening, proposal, say, vars, whenText, type Key, dayName, slotName } from './templates.ts';
 import { checkSlot, clock, isoDay, nextValid } from './time.ts';
@@ -67,23 +68,32 @@ export async function startConversation(tenant: string, awb: string, source: Con
   });
 }
 
-/** Handles one customer message completely, including any TMS write, and returns the agent's replies. */
-export function handleMessage(convId: string, text: string, clientId: string | null = null): Promise<string[]> {
+/**
+ * Handles one customer message completely, including any TMS write, and returns the agent's replies.
+ * `media` is a photo (text = the words on the sign) or a voice note (text = what was said, empty if nobody could read it).
+ * `typed` says the customer wrote or changed that text, so a sign that reads STOP is not an opt-out but a typed STOP is.
+ */
+export function handleMessage(convId: string, text: string, clientId: string | null = null, media?: Media & { typed: boolean }): Promise<string[]> {
   return withLock(convId, async () => {
     const c = convById(convId);
     if (!c) throw new Error('unknown conversation');
     if (clientId && get('SELECT 1 FROM messages WHERE conv=? AND client_id=?', convId, clientId)) return [];
-    const body = text.slice(0, 2000).trim();
-    if (!body) return [];
+    const full = text.slice(0, 2000).trim();
+    const sign = media?.kind === 'photo' && !(media.typed && understand(full).optOut);
+    const body = sign ? cleanSign(full) : full;
+    if (!body && !media) return [];
+    // Nothing more is kept from a customer who opted out.
+    if (media && c.status === 'opted_out') return [];
     const lastAgent = messagesOf(c.id).filter((m) => m.author === 'agent').at(-1)?.text ?? '';
     post(c, 'customer', body, clientId);
-    event(c.tenant, c.awb, c.id, 'customer_message', { chars: body.length });
+    if (media) saveMedia(c, get('SELECT max(id) id FROM messages WHERE conv=?', c.id)!.id, media);
+    event(c.tenant, c.awb, c.id, 'customer_message', { chars: body.length, sent: media && (media.kind === 'photo' ? 'photo' : 'voice note') });
     if (c.status === 'opted_out') { saveConv(c); return []; }
     // The desk only had this one because the customer was silent. They are back, so the agent continues.
     if (c.status === 'needs_ops' && c.needs === SILENT) { c.status = 'active'; c.needs = null; }
     let replies: string[];
     try {
-      replies = await respond(c, body, lastAgent);
+      replies = sign ? fromPhoto(c, body) : body ? await respond(c, body, lastAgent) : unheard(c);
     } catch (e) {
       log('error', 'agent failed', { conv: c.id, error: (e as Error).message });
       flag(c, 'agent error');
@@ -101,8 +111,32 @@ function flag(c: Conv, why: string) {
   c.needs = why;
   event(c.tenant, c.awb, c.id, 'handed_to_ops', { why });
 }
+const UNHEARD = 'voice note to listen to';
 const SILENT = 'no reply after reminder';
 const close = (c: Conv, why: string) => { c.status = 'closed'; c.needs = why; event(c.tenant, c.awb, c.id, 'closed_politely', { why }); };
+
+/** The words on a gate or street sign become the landmark. They skip the NLU and the LLM: a sign is an address, not a request. */
+function fromPhoto(c: Conv, sign: string): string[] {
+  if (c.status === 'human') return [];
+  const n = ndrOf(c.tenant, c.awb);
+  const s = c.state, l = c.lang;
+  if (c.outcome === 'rto') return [say(l, 'doneRto', vars(n))];
+  if (!allowed(n, 'address')) { flag(c, 'brand does not allow address changes on chat'); return [say(l, 'notAllowed')]; }
+  if (c.status === 'closed') { c.status = 'active'; c.needs = null; }
+  delete s.draft.rto;
+  s.draft.address ??= {};
+  s.misses = 0;
+  if (!sign) { s.stage = 'open'; s.ask = 'landmark'; return [say(l, 'photoNoText')]; }
+  s.draft.address.landmark = sign;
+  return next(c, n, [say(l, 'photoRead', { v: sign })]);
+}
+
+/** A voice note that came without text. Guessing would be worse than waiting, so a person listens to it. */
+function unheard(c: Conv): string[] {
+  if (c.status === 'human') return [];
+  flag(c, UNHEARD);
+  return [say(c.lang, 'voiceToDesk')];
+}
 
 async function respond(c: Conv, text: string, lastAgent: string): Promise<string[]> {
   const n = ndrOf(c.tenant, c.awb);
@@ -225,7 +259,9 @@ function addressLike(text: string, s: State, n: Ndr, u: Nlu): boolean {
   if (s.ask === 'landmark' && s.stage === 'open') return u.noLandmark || (u.no && u.words <= 2) || (!u.question && !u.refuse && !u.notOrdered && !u.promise && !u.human && !u.abuse && !(u.date || u.slot) && !(u.yes && u.words <= 5) && u.words <= 12);
   const p = parseAddress(text, { expectPin: false, isNoise: isScheduling });
   if (p.pincode) return true;
-  if (!flow) return looksLikeAddress(text) && /\d/.test(text) && text.includes(',');
+  // "Near the water tank, opposite Shiv temple" is a landmark at any point, also after the booking. "Call me when you are near" is not.
+  const clue = !!p.landmark && !p.line1 && /\p{L}{3,}\s+\p{L}{3,}/u.test(p.landmark) && !/schedule|time/i.test(p.landmark) && !(u.question || u.refuse || u.notOrdered || u.promise || u.human || u.abuse || u.received || u.wrongNumber || u.quality);
+  if (!flow) return clue || (looksLikeAddress(text) && /\d/.test(text) && text.includes(','));
   return !!p.badPincode || (looksLikeAddress(text) && /\d/.test(text)) || hasLandmarkCue(text) || (s.ask === 'address' && /\d/.test(text) && text.includes(','));
 }
 
@@ -243,7 +279,8 @@ async function collect(c: Conv, n: Ndr, text: string, u: Nlu): Promise<{ stop?: 
     else {
       const p: AddrParts = parseAddress(text, { expectPin: s.ask === 'pincode', isNoise: isScheduling });
       const a = (d.address ??= {});
-      if (s.ask === 'landmark' && p.line1 && !p.landmark && !looksLikeAddress(p.line1)) { p.landmark = p.line1; delete p.line1; }
+      // "Blue gate next to Shiv temple" answers the landmark question as a whole.
+      if (s.ask === 'landmark' && p.line1 && !looksLikeAddress(p.line1) && !/\d/.test(text)) { p.landmark = p.landmark ? text.slice(0, 80).trim() : p.line1; delete p.line1; }
       // While we wait for a pincode, stray words around the number are not a new address.
       if ((p.pincode || p.badPincode) && p.line1 && a.line1 && !looksLikeAddress(p.line1) && !/\d/.test(p.line1)) delete p.line1;
       if (p.line1) a.line1 = mergeLine1(p.line1, a.line1 ?? current(c, n).line1);
@@ -470,6 +507,20 @@ export const opsMessage = (cid: string, text: string) => withLock(cid, async () 
   if (c.status !== 'human') return { error: 'Take over the conversation first.' };
   post(c, 'ops', text.slice(0, 2000));
   event(c.tenant, c.awb, c.id, 'ops_message', {});
+  saveConv(c);
+  return { ok: true };
+});
+/** The desk typed what a voice note says. From here it is the customer's own message: STOP, a new slot or a landmark all work as if typed. */
+export const opsHeard = (cid: string, msg: number, text: string) => withLock(cid, async () => {
+  const c = convById(cid)!;
+  if (c.status === 'opted_out') return { error: 'This customer opted out. No message was sent.' };
+  const m = get("SELECT m.id FROM messages m JOIN media d ON d.msg=m.id AND d.kind='voice' WHERE m.id=? AND m.conv=? AND m.text=''", msg, cid);
+  if (!m) return { error: 'This voice note already has its text.' };
+  const lastAgent = messagesOf(cid).filter((x) => x.author === 'agent' && x.id < msg).at(-1)?.text ?? '';
+  run('UPDATE messages SET text=? WHERE id=?', text.slice(0, 2000), msg);
+  event(c.tenant, c.awb, c.id, 'voice_note_typed', { chars: text.length });
+  if (c.status === 'needs_ops' && c.needs === UNHEARD) { c.status = 'active'; c.needs = null; }
+  for (const r of await respond(c, text.slice(0, 2000), lastAgent)) if (r) post(c, 'agent', r);
   saveConv(c);
   return { ok: true };
 });

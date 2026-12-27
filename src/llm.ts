@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { config, type Lang } from './config.ts';
-import { ndrOf, run, type Conv } from './db.ts';
+import { ndrOf, run, shipOf, type Conv } from './db.ts';
 import type { Nlu } from './nlu.ts';
 import { log, maskPii } from './pii.ts';
 import { clock, isoDay, weekday, type Slot } from './time.ts';
@@ -38,7 +38,7 @@ const client = config.llm.enabled ? new Anthropic({ timeout: 10_000, maxRetries:
 export async function classify(c: Conv, text: string, rules: Nlu, lastAgent: string): Promise<Nlu> {
   if (!client) return rules;
   const n = ndrOf(c.tenant, c.awb);
-  const known = { name: n.customer.name, phone: n.customer.phone, line1: n.address.line1, pincode: n.address.pincode, ...(c.state.draft.address?.line1 ? { landmark: c.state.draft.address.landmark ?? undefined } : {}) };
+  const known = { name: n.customer.name, phone: n.customer.phone, line1: n.address.line1, pincode: n.address.pincode, landmark: c.state.draft.address?.landmark, landmark_on_file: shipOf(c.tenant, c.awb)?.address?.landmark ?? n.address.landmark };
   const today = isoDay(0);
   const prompt = `Today is ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday(today)]}, ${today}.
 Failure reason: ${n.reason_code}

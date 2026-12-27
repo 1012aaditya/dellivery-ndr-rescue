@@ -35,6 +35,8 @@ export const config = {
     /** Published India rate for utility and service messages. Since 1 October 2026 replies inside the 24 h window are charged too. */
     whatsappMessageInr: num(env.WHATSAPP_MESSAGE_INR, 0.145),
   },
+  /** Photos and voice notes are deleted after this many days. */
+  mediaKeepDays: num(env.MEDIA_KEEP_DAYS, 7),
   autoContact: env.AUTO_CONTACT !== '0',
   autoContactMaxAgeHours: num(env.AUTO_CONTACT_MAX_AGE_H, 12),
   reminderAfterMin: num(env.REMINDER_AFTER_MIN, 120),

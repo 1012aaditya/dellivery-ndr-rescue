@@ -33,7 +33,7 @@ cp .env.example .env    # fill in OPS_PASSWORD and TMS_API_KEY
 node --env-file=.env src/server.ts
 ```
 
-`npm test` runs 76 tests. `npm run eval` replays the 300 samples.
+`npm test` runs 84 tests. `npm run eval` replays the 300 samples.
 
 ## How it works
 
@@ -56,6 +56,7 @@ flowchart LR
 | `src/writes.ts` | Outbox: stores the write and its key first, then sends it, and checks the result |
 | `src/nlu.ts`, `src/address.ts` | Reads days, slots, refusals and addresses in four languages, on our own server |
 | `src/llm.ts`, `src/pii.ts` | The fallback classifier, and the masking in front of it |
+| `src/media.ts`, `public/attach.js` | Photos and voice notes: reading signs, checking files, deleting them |
 | `src/agent.ts` | The conversation: ask, read back, confirm, write, remind once, hand over |
 | `src/jobs.ts` | Polling, first contact, reminders, outbox retries |
 | `src/server.ts`, `public/` | HTTP API, customer chat, ops console |
@@ -71,6 +72,19 @@ Three things about the TMS that its docs do not say, found by testing it:
 - Updating the address or the payment mode does not close the NDR. So the agent goes on to ask for a slot.
 - After an opt-out, every other write is refused.
 
+### Photos and voice notes
+
+Many addresses fail because the courier cannot find the door, and a customer can show that faster than type it.
+
+- **Photo of a gate, shop or street sign.** The words are read in the customer's own browser, in English, Hindi or Tamil script. The customer corrects them if needed and sends them. They become the landmark, the agent reads the full address back, and it goes to the TMS only after a yes. Phone numbers on the sign are removed. If nothing is readable, the agent asks what is nearby.
+- **Voice note.** Up to a minute. If the customer adds the words, the agent answers at once. If not, the desk hears it in the console and types what it says, and the agent carries on from there, landmark, slot or STOP alike.
+
+**What leaves our server: nothing.** The sign reader ([Tesseract](https://github.com/naptha/tesseract.js)) and its language files are served from this app, and the page's security policy blocks it from contacting any other host. No photo or recording goes to an AI service, because either one can hold an address that text masking cannot see. GPS data is removed from photos. Files are deleted after 7 days (`MEDIA_KEEP_DAYS`).
+
+**Why voice notes are not turned into text automatically.** We tried three open Whisper models on ten short sentences in clear computer voices. English was right from the base size up. In Hindi, tiny and base were mostly unusable, and small heard "come tomorrow evening" as "if evening come", which loses the day. A single run of each model also used more memory than the free host has. A speech service would be a third party hearing addresses, which the brief rules out unless Legal agrees.
+
+The sign reader is tested on drawn signs with tilt and blur, not yet on real street photos. It reads words. It does not recognise a blue gate or a temple without a name board.
+
 ### How well does it understand new wording
 
 The rules score 300 of 300 on the samples, but they were tuned on those samples. As a fairer check we wrote 55 new dialogues and ran them once before fixing anything: 43 ended correctly **with the rules alone**. The ones that failed are now fixed, and most are kept as tests in `test/phrases.test.ts`. Expect some misses on new wording. The read-back step stops a miss from becoming a wrong booking, and `ANTHROPIC_API_KEY` turns on the fallback model for messages that the rules cannot read. That path is tested against a stand-in API, not yet measured with the real model.
@@ -79,6 +93,7 @@ The rules score 300 of 300 on the samples, but they were tuned on those samples.
 
 - Names, phone numbers, emails, pincodes and addresses are masked before an LLM call and in logs. `test/safety.test.ts` reads the outgoing request and checks.
 - STOP blocks the customer locally first, then in the TMS. It works during a takeover and while the TMS is down.
+- STOP also ends photos and voice notes: nothing sent after it is stored. A photo of a sign that says STOP is not an opt-out, a typed STOP is. A STOP spoken in a voice note without words takes effect once the desk has heard it.
 - STOP covers every parcel to the same phone number in live traffic. For the test hook it covers one parcel only, because all sandbox-made NDRs share one phone number.
 - The console needs a password. The chat link holds a random 144-bit token.
 - The webhook body is not trusted. It only tells us which AWB to read from the TMS.
@@ -119,4 +134,5 @@ On 27 December 2026 we ran 8 conversations through the live test hooks against t
 - "Rescued" means a re-attempt is booked. The sandbox does not say whether the parcel was delivered.
 - The console has one shared password. A real rollout needs a login per person.
 - WhatsApp prices are the published India rate (₹0.145 per message). No real WhatsApp messages are sent.
-- Customer data in SQLite is not encrypted by the app, and nothing deletes it yet.
+- Customer data in SQLite is not encrypted by the app. Photos and voice notes are deleted after 7 days, and nothing deletes the rest yet.
+- Photos and voice notes work in the web chat. On WhatsApp the sign would have to be read on our server, because there is no page of ours on the phone.

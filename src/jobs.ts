@@ -1,6 +1,7 @@
 import { config } from './config.ts';
 import { ensureTenant, onOutboxDone, runReminders, startConversation, isOptedOut } from './agent.ts';
 import { all, db, get, run, upsertShipment } from './db.ts';
+import { purgeMedia } from './media.ts';
 import { clock, quietNow } from './time.ts';
 import { drainOutbox, tmsFor } from './writes.ts';
 import { log } from './pii.ts';
@@ -95,4 +96,5 @@ export function startJobs() {
     await poll();
   });
   every(15_000, 'auto contact', autoContact);
+  every(3600_000, 'media cleanup', async () => { purgeMedia(); });
 }
