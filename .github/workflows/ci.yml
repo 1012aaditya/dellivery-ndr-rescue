@@ -1,0 +1,24 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run eval
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t app .
+      - run: |
+          docker run -d -p 8080:8080 -e OPS_PASSWORD=ci -e EVAL_HOOKS=1 --name app app
+          for i in $(seq 20); do curl -sf localhost:8080/healthz && exit 0; sleep 1; done
+          docker logs app; exit 1

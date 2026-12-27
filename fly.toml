@@ -1,0 +1,31 @@
+# Change `app` to a free name, then see README "Deploy".
+app = "dellivery-ndr-rescue"
+primary_region = "bom"
+
+[env]
+EVAL_HOOKS = "1"
+PORT = "8080"
+DB_PATH = "/data/app.db"
+
+[mounts]
+source = "data"
+destination = "/data"
+
+[http_service]
+internal_port = 8080
+force_https = true
+# One machine that never sleeps: polling, reminders and the outbox run inside it.
+auto_stop_machines = "off"
+auto_start_machines = true
+min_machines_running = 1
+
+[[http_service.checks]]
+path = "/healthz"
+interval = "30s"
+timeout = "5s"
+grace_period = "15s"
+method = "GET"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"

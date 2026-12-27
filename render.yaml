@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: dellivery-ndr-rescue
+    runtime: docker
+    region: singapore
+    # The free plan sleeps and has no disk, which would stop reminders and lose conversations.
+    plan: starter
+    healthCheckPath: /healthz
+    disk: { name: data, mountPath: /data, sizeGB: 1 }
+    envVars:
+      - { key: EVAL_HOOKS, value: "1" }
+      - { key: DB_PATH, value: /data/app.db }
+      - { key: OPS_PASSWORD, generateValue: true }
+      - { key: WEBHOOK_SECRET, generateValue: true }
+      - { key: PUBLIC_URL, sync: false }
+      - { key: TMS_API_KEY, sync: false }
+      - { key: ANTHROPIC_API_KEY, sync: false }

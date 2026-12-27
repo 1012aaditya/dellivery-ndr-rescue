@@ -1,0 +1,514 @@
+import { brandConfig, config, type Action, type Lang } from './config.ts';
+import { all, convById, event, get, id, messagesOf, ndrOf, run, saveConv, saveShip, sha, shipOf, upsertShipment, withLock, type Address, type Conv, type Draft, type Ndr, type State } from './db.ts';
+import { CITY_BY_PREFIX, NO_LANDMARK, hasLandmarkCue, looksLikeAddress, mergeLine1, parseAddress, type AddrParts } from './address.ts';
+import { classify } from './llm.ts';
+import { isScheduling, understand, type Nlu } from './nlu.ts';
+import { addressText, opening, proposal, say, vars, whenText, type Key, dayName, slotName } from './templates.ts';
+import { checkSlot, clock, isoDay, nextValid } from './time.ts';
+import { tmsFor, writeBack, type WriteAction, type WriteResult } from './writes.ts';
+import { log } from './pii.ts';
+
+const TAMIL_CITIES = ['Chennai', 'Coimbatore'];
+const HINDI_CITIES = ['Delhi', 'Lucknow', 'Patna', 'Jaipur', 'Mumbai'];
+
+/** The kick-off call is the source for the city defaults: Hinglish in the north, Tamil in Tamil Nadu. */
+export function firstLanguage(n: Ndr): Lang {
+  const allowed = brandConfig(n.brand).languages;
+  const p = n.customer.preferred_language;
+  const guess: Lang = p === 'ta' || p === 'hi' || p === 'en' || p === 'hinglish' ? p : TAMIL_CITIES.includes(n.address.city) ? 'ta' : HINDI_CITIES.includes(n.address.city) ? 'hinglish' : 'en';
+  return allowed.includes(guess) ? guess : allowed[0]!;
+}
+
+function post(c: Conv, author: 'agent' | 'ops' | 'customer', text: string, clientId: string | null = null) {
+  run('INSERT INTO messages(conv,author,text,at,client_id) VALUES(?,?,?,?,?)', c.id, author, text, clock.now(), clientId);
+  if (author === 'customer') c.last_in = clock.now(); else c.last_out = clock.now();
+}
+const isOptedOut = (c: { tenant: string; awb: string; source: string }) => {
+  const s = get('SELECT phone_hash, opted_out FROM shipments WHERE tenant=? AND awb=?', c.tenant, c.awb);
+  if (s?.opted_out) return true;
+  // Every NDR made by the sandbox shares one phone number, so the test hook opts out per shipment. Live traffic opts out per phone.
+  return c.source !== 'eval' && !!get('SELECT 1 FROM optouts WHERE tenant=? AND phone_hash=?', c.tenant, s?.phone_hash);
+};
+export { isOptedOut };
+
+export async function startConversation(tenant: string, awb: string, source: Conv['source'], opts: { refresh?: boolean } = {}): Promise<{ conv: Conv; messages: string[] } | { error: string }> {
+  return withLock(`start:${tenant}:${awb}`, async () => {
+    if (opts.refresh) {
+      const tms = tmsFor(tenant);
+      const [n, ship] = await Promise.all([tms.ndrByAwb(awb), tms.shipment(awb)]);
+      if (!n) return { error: 'no NDR for this AWB' };
+      upsertShipment(tenant, n);
+      saveShip(tenant, awb, ship);
+    }
+    const n = ndrOf(tenant, awb);
+    const prev = get('SELECT id FROM conversations WHERE tenant=? AND awb=? ORDER BY created_at DESC, rowid DESC', tenant, awb);
+    if (prev) {
+      const p = convById(prev.id)!;
+      // Starting twice must not greet the customer twice.
+      if (p.status === 'active' && !p.last_in) return { conv: p, messages: messagesOf(p.id).filter((m) => m.author === 'agent').map((m) => m.text) };
+    }
+    const lang = firstLanguage(n);
+    const c: Conv = {
+      id: id('conv_'), token: id('', 18), tenant, awb, source, lang, status: 'active', outcome: null, needs: null,
+      state: { stage: 'open', draft: {}, misses: 0, commits: 0 }, created_at: clock.now(), last_in: null, last_out: null, reminded_at: null, resolved_at: null,
+    };
+    const blocked = isOptedOut({ tenant, awb, source });
+    if (blocked) c.status = 'opted_out';
+    run('INSERT INTO conversations(id,token,tenant,awb,source,lang,status,state,created_at) VALUES(?,?,?,?,?,?,?,?,?)', c.id, c.token, tenant, awb, source, lang, c.status, JSON.stringify(c.state), c.created_at);
+    if (blocked) {
+      event(tenant, awb, c.id, 'contact_blocked', { why: 'customer opted out' });
+      return { conv: c, messages: [] };
+    }
+    const text = opening(lang, n, brandConfig(n.brand).tone);
+    post(c, 'agent', text);
+    saveConv(c);
+    event(tenant, awb, c.id, 'conversation_started', { reason: n.reason_code, lang });
+    return { conv: c, messages: [text] };
+  });
+}
+
+/** Handles one customer message completely, including any TMS write, and returns the agent's replies. */
+export function handleMessage(convId: string, text: string, clientId: string | null = null): Promise<string[]> {
+  return withLock(convId, async () => {
+    const c = convById(convId);
+    if (!c) throw new Error('unknown conversation');
+    if (clientId && get('SELECT 1 FROM messages WHERE conv=? AND client_id=?', convId, clientId)) return [];
+    const body = text.slice(0, 2000).trim();
+    if (!body) return [];
+    const lastAgent = messagesOf(c.id).filter((m) => m.author === 'agent').at(-1)?.text ?? '';
+    post(c, 'customer', body, clientId);
+    event(c.tenant, c.awb, c.id, 'customer_message', { chars: body.length });
+    if (c.status === 'opted_out') { saveConv(c); return []; }
+    // The desk only had this one because the customer was silent. They are back, so the agent continues.
+    if (c.status === 'needs_ops' && c.needs === SILENT) { c.status = 'active'; c.needs = null; }
+    let replies: string[];
+    try {
+      replies = await respond(c, body, lastAgent);
+    } catch (e) {
+      log('error', 'agent failed', { conv: c.id, error: (e as Error).message });
+      flag(c, 'agent error');
+      replies = [say(c.lang, 'failed')];
+    }
+    replies = replies.filter(Boolean);
+    for (const r of replies) post(c, 'agent', r);
+    saveConv(c);
+    return replies;
+  });
+}
+
+function flag(c: Conv, why: string) {
+  if (c.status !== 'human') c.status = 'needs_ops';
+  c.needs = why;
+  event(c.tenant, c.awb, c.id, 'handed_to_ops', { why });
+}
+const SILENT = 'no reply after reminder';
+const close = (c: Conv, why: string) => { c.status = 'closed'; c.needs = why; event(c.tenant, c.awb, c.id, 'closed_politely', { why }); };
+
+async function respond(c: Conv, text: string, lastAgent: string): Promise<string[]> {
+  const n = ndrOf(c.tenant, c.awb);
+  const s = c.state;
+  const brand = brandConfig(n.brand);
+  let u = understand(text);
+
+  if (!u.optOut) {
+    const addrText = addressLike(text, s, n, u);
+    if (!addrText && unsure(u, s)) u = await classify(c, text, u, lastAgent);
+  }
+  const english = u.lang === 'en' && looksLikeAddress(text) && !/\b(is|the|it|my|please|i|want|wrong|missing|you)\b/i.test(text);
+  if (u.lang && !english && brand.languages.includes(u.lang) && u.lang !== c.lang) c.lang = u.lang;
+  const l = c.lang;
+  const v = vars(n);
+  event(c.tenant, c.awb, c.id, 'understood', summary(u));
+
+  // 1. Opt-out always wins, also during a human takeover.
+  if (u.optOut) return optOut(c);
+  if (c.status === 'human') return [];
+
+  const hasSchedule = !!(u.date || u.slot || u.far);
+  const actionable = hasSchedule || u.refuse || u.notOrdered || u.prepaid || u.promise || addressLike(text, s, n, u);
+
+  // 2. Cases that end the conversation or need a person.
+  if ((u.abuse || u.annoyed) && !actionable) {
+    if (c.status === 'closed') return [];
+    if (c.status === 'resolved') return [say(l, 'closeAbuse')];
+    s.stage = 'open'; s.draft = {};
+    close(c, 'customer upset');
+    return [say(l, 'closeAbuse')];
+  }
+  if (u.wrongNumber) { flag(c, 'wrong number, find another contact'); s.draft = {}; return [say(l, 'wrongNumber')]; }
+  if (u.received) { flag(c, 'customer says already delivered'); s.draft = {}; s.stage = 'open'; return [say(l, 'received')]; }
+  if (u.quality) { flag(c, 'customer reports a damaged or wrong item'); s.draft = {}; s.stage = 'open'; return [say(l, 'quality')]; }
+  if (u.human && !hasSchedule && !u.refuse && !u.prepaid) { flag(c, 'customer asked for a person'); return [say(l, 'human')]; }
+
+  if (c.status === 'closed') { c.status = 'active'; c.needs = null; }
+  const pre: string[] = [];
+  if (u.abuse) pre.push(say(l, 'sorry'));
+  if (u.promise) pre.push(say(l, 'noPromise'));
+
+  // 3. Refusal. It is confirmed before anything is written, because an RTO costs the brand money.
+  if (u.refuse || u.notOrdered) {
+    if (s.stage === 'confirm' && s.draft.rto) return commit(c, n);
+    if (s.stage === 'done' && c.outcome?.includes('rto')) return [say(l, 'doneRto', v)];
+    if (!brand.allowed_actions.includes('rto')) { flag(c, 'brand does not allow RTO on chat'); return [say(l, 'notAllowed')]; }
+    s.draft = { rto: u.notOrdered ? 'not_ordered' : 'refused' };
+    return propose(c, n, pre);
+  }
+
+  // 4. New details: address, payment, slot.
+  const before = JSON.stringify(s.draft);
+  const wasConfirming = s.stage === 'confirm';
+  const problem = await collect(c, n, text, u);
+  const changed = JSON.stringify(s.draft) !== before;
+  if (problem.stop) return join(pre, problem.lines);
+  if (changed) {
+    delete s.draft.rto;
+    s.misses = 0;
+    return next(c, n, [...pre, ...problem.lines]);
+  }
+
+  // 5. Answers to our question.
+  if (u.addressOk && s.draft.address && !Object.keys(s.draft.address).length) delete s.draft.address;
+  if (wasConfirming) {
+    if (u.promise) return join(pre, [proposal(l, n, shown(c, n))]);
+    if (u.yes && !u.question) return commit(c, n);
+    if (u.no) {
+      const wasRto = !!s.draft.rto;
+      s.stage = 'open';
+      s.draft = {};
+      if (wasRto) { s.ask = 'slot'; return [say(l, 'askSlot')]; }
+      s.ask = 'change';
+      return [say(l, 'whatChange')];
+    }
+  }
+  if (u.promise) return join(pre, [say(l, 'whichOne')]);
+  if (u.question) return [answer(c, n, u.question), ...(s.stage === 'done' ? [] : [pending(c, n)])];
+  if (s.stage === 'done') {
+    if (u.thanks || u.yes) return [say(l, 'thanks')];
+  } else {
+    if (u.addressIssue) { s.ask = 'address'; s.draft.address ??= {}; return [say(l, 'askAddress')]; }
+    if (u.addressOk || u.wants || u.cash || (u.yes && n.reason_code !== 'COD_NOT_READY')) {
+      if (n.reason_code === 'ADDRESS_ISSUE' && !u.addressOk && !c.outcome) return [pending(c, n)];
+      s.ask = 'slot';
+      return [say(l, 'askSlot')];
+    }
+    if (u.no && s.stage === 'open' && s.ask !== 'change' && u.words <= 3) { s.draft = { rto: 'refused' }; return propose(c, n, pre); }
+    if (u.thanks || u.yes) return [pending(c, n)];
+  }
+
+  // 6. An excuse needs an answer, not a lecture. Then off topic or not understood.
+  if ((u.excuse || u.gripe) && !u.question && s.stage !== 'done' && s.misses === 0) { s.misses++; return [`${say(l, u.gripe ? 'sorry' : 'noWorry')} ${pending(c, n)}`]; }
+  if (++s.misses >= 3) { flag(c, 'agent could not understand'); return [say(l, 'toOps')]; }
+  return [`${say(l, 'redirect', v)} ${s.stage === 'done' ? '' : pending(c, n)}`.trim()];
+}
+
+const summary = (u: Nlu) => Object.fromEntries(Object.entries(u).filter(([k, v]) => v && k !== 'words'));
+const join = (pre: string[], lines: string[]) => [[...pre, ...lines].filter(Boolean).join('\n')];
+
+/** True when the rules found nothing, or found signals that contradict each other. */
+function unsure(u: Nlu, s: State): boolean {
+  if (u.received || u.wrongNumber || u.quality) return false;
+  const sched = !!(u.date || u.slot);
+  if ((u.refuse || u.notOrdered) && (sched || u.wants || u.prepaid || (s.stage === 'confirm' && u.yes && !s.draft.rto))) return true;
+  if (u.yes && u.no) return true;
+  const clear = u.refuse || u.notOrdered || u.prepaid || u.promise || u.human || u.abuse || u.annoyed || u.addressIssue || u.question || u.thanks || u.wants || u.cash || u.far || (u.date && u.slot);
+  if (clear) return false;
+  if (sched) return u.words > 6;
+  return !((u.yes || u.no) && u.words <= 4);
+}
+
+function addressLike(text: string, s: State, n: Ndr, u: Nlu): boolean {
+  const flow = (n.reason_code === 'ADDRESS_ISSUE' && s.stage !== 'done') || !!s.draft.address || ['address', 'landmark', 'pincode'].includes(s.ask ?? '') || u.addressIssue;
+  if (s.ask === 'pincode' && /\d{3}/.test(text)) return true;
+  if (s.ask === 'landmark' && s.stage === 'open') return u.noLandmark || (u.no && u.words <= 2) || (!u.question && !u.refuse && !u.notOrdered && !u.promise && !u.human && !u.abuse && !(u.date || u.slot) && !(u.yes && u.words <= 5) && u.words <= 12);
+  const p = parseAddress(text, { expectPin: false, isNoise: isScheduling });
+  if (p.pincode) return true;
+  if (!flow) return looksLikeAddress(text) && /\d/.test(text) && text.includes(',');
+  return !!p.badPincode || (looksLikeAddress(text) && /\d/.test(text)) || hasLandmarkCue(text) || (s.ask === 'address' && /\d/.test(text) && text.includes(','));
+}
+
+const current = (c: Conv, n: Ndr): Address => shipOf(c.tenant, c.awb)?.address ?? n.address;
+const allowed = (n: Ndr, a: Action) => brandConfig(n.brand).allowed_actions.includes(a);
+
+/** Moves whatever this message contains into the draft. `stop` means a question or problem already answers the customer. */
+async function collect(c: Conv, n: Ndr, text: string, u: Nlu): Promise<{ stop?: boolean; lines: string[] }> {
+  const s = c.state, l = c.lang, d = s.draft;
+  const lines: string[] = [];
+
+  if (addressLike(text, s, n, u)) {
+    if (!allowed(n, 'address')) { flag(c, 'brand does not allow address changes on chat'); return { stop: true, lines: [say(l, 'notAllowed')] }; }
+    if (s.ask === 'landmark' && (u.noLandmark || (u.no && u.words <= 2))) { s.noLandmark = true; (d.address ??= {}).landmark = ''; }
+    else {
+      const p: AddrParts = parseAddress(text, { expectPin: s.ask === 'pincode', isNoise: isScheduling });
+      const a = (d.address ??= {});
+      if (s.ask === 'landmark' && p.line1 && !p.landmark && !looksLikeAddress(p.line1)) { p.landmark = p.line1; delete p.line1; }
+      // While we wait for a pincode, stray words around the number are not a new address.
+      if ((p.pincode || p.badPincode) && p.line1 && a.line1 && !looksLikeAddress(p.line1) && !/\d/.test(p.line1)) delete p.line1;
+      if (p.line1) a.line1 = mergeLine1(p.line1, a.line1 ?? current(c, n).line1);
+      if (p.landmark) a.landmark = p.landmark;
+      else if (NO_LANDMARK.test(text)) a.landmark = '';
+      if (p.city) a.city = p.city;
+      const pin = p.pincode ?? p.badPincode;
+      if (pin) {
+        delete a.pincode;
+        const chk = p.badPincode ? { valid: false, serviceable: false } : await tmsFor(c.tenant).pincode(pin).catch(() => null);
+        event(c.tenant, c.awb, c.id, 'pincode_checked', { pincode: pin, valid: chk?.valid ?? 'unknown', serviceable: chk?.serviceable ?? 'unknown' });
+        if (chk && !chk.serviceable) {
+          s.ask = 'pincode'; s.stage = 'open';
+          if (u.date) d.date = u.date;
+          if (u.slot) d.slot = u.slot;
+          return { stop: true, lines: [say(l, chk.valid ? 'notServiceable' : 'badPincode', { pin })] };
+        }
+        a.pincode = pin;
+        if (!p.city) a.city = CITY_BY_PREFIX[pin.slice(0, 3)] ?? current(c, n).city;
+      }
+    }
+  }
+
+  if (u.prepaid && !d.prepaid && !/^PREPAID/.test(shipOf(c.tenant, c.awb)?.payment_mode ?? '')) {
+    if (!allowed(n, 'prepaid')) { flag(c, 'brand does not allow prepaid on chat'); return { stop: true, lines: [say(l, 'notAllowed')] }; }
+    d.prepaid = true;
+  }
+  if (u.cash && d.prepaid) delete d.prepaid;
+
+  if (u.far && !u.date) { delete d.date; if (u.slot) d.slot = u.slot; s.ask = 'slot'; s.stage = 'open'; return { stop: true, lines: [say(l, 'too_far'), say(l, d.slot ? 'askDay' : 'askSlot', { slot: d.slot ? slotName(l, d.slot) : '' })] }; }
+  if (u.date || u.slot || u.anyTime || u.soon) {
+    const booked = s.stage === 'done' ? shipOf(c.tenant, c.awb)?.next_attempt : null;
+    let date = u.date ?? d.date ?? (booked && !checkSlot(booked.date, u.slot) ? booked.date : undefined);
+    if (!date && u.soon) date = nextValid(isoDay(1)) ?? undefined;
+    let slot = u.slot ?? d.slot ?? booked?.slot;
+    if (!slot && u.anyTime) slot = 'morning';
+    if (date) {
+      const bad = checkSlot(date, slot);
+      if (bad === 'sunday') { lines.push(say(l, 'sunday')); date = nextValid(date) ?? undefined; }
+      else if (bad) {
+        delete d.date;
+        if (bad === 'too_far' && slot) d.slot = slot; else delete d.slot;
+        s.ask = 'slot'; s.stage = 'open';
+        return { stop: true, lines: [say(l, bad), d.slot ? say(l, 'askDay', { slot: slotName(l, d.slot) }) : say(l, 'askSlot')] };
+      }
+    }
+    if (booked && date === booked.date && slot === booked.slot) return { stop: true, lines: [say(l, 'statusBooked', { v: whenText(l, date, slot) })] };
+    if (date) d.date = date; else delete d.date;
+    if (slot) d.slot = slot;
+  }
+  return { lines };
+}
+
+/** Asks for the next missing detail, or reads everything back for a yes. */
+function next(c: Conv, n: Ndr, pre: string[]): string[] {
+  const s = c.state, l = c.lang, d = s.draft, cur = current(c, n);
+  s.stage = 'open';
+  if (d.address) {
+    const a = d.address;
+    if (!a.line1 && !a.pincode && a.landmark === undefined) { s.ask = 'address'; return join(pre, [say(l, 'askAddress')]); }
+    const newLine = !!a.line1;
+    if (!a.pincode && (newLine || /pincode/i.test(n.courier_remark))) { s.ask = 'pincode'; return join(pre, [say(l, 'askPincode')]); }
+    if (a.landmark === undefined && !s.noLandmark) { s.ask = 'landmark'; s.noLandmark = true; return join(pre, [say(l, 'askLandmark')]); }
+    a.line1 ??= cur.line1; a.pincode ??= cur.pincode; a.city ??= cur.city; a.landmark ??= '';
+  }
+  if (d.slot && !d.date) { s.ask = 'day'; return join(pre, [say(l, 'askDay', { slot: slotName(l, d.slot) })]); }
+  if (d.date && !d.slot) { s.ask = 'time'; return join(pre, [say(l, 'askTime', { day: dayName(l, d.date) })]); }
+  return propose(c, n, pre);
+}
+
+/** For an address failure with no new address, show the one we hold so the customer confirms it too. */
+const shown = (c: Conv, n: Ndr): Draft => (c.state.draft.date && !c.state.draft.address && n.reason_code === 'ADDRESS_ISSUE' ? { ...c.state.draft, address: current(c, n) } : c.state.draft);
+
+function propose(c: Conv, n: Ndr, pre: string[]): string[] {
+  c.state.stage = 'confirm';
+  delete c.state.ask;
+  event(c.tenant, c.awb, c.id, 'proposal_sent', { ...c.state.draft, address: c.state.draft.address ? 'new address' : undefined });
+  return join(pre, [proposal(c.lang, n, shown(c, n))]);
+}
+
+/** The question the customer still has to answer. */
+function pending(c: Conv, n: Ndr): string {
+  const s = c.state, l = c.lang;
+  if (s.stage === 'confirm') return proposal(l, n, shown(c, n));
+  if (s.ask === 'pincode') return say(l, 'askPincode');
+  if (s.ask === 'landmark') return say(l, 'askLandmark');
+  if (s.ask === 'address') return say(l, 'askAddress');
+  if (s.ask === 'time' && s.draft.date) return say(l, 'askTime', { day: dayName(l, s.draft.date) });
+  if (s.ask) return say(l, 'askSlot');
+  const k = `open_${n.reason_code}` as Key;
+  return say(l, k, vars(n));
+}
+
+function answer(c: Conv, n: Ndr, q: NonNullable<Nlu['question']>): string {
+  const next = shipOf(c.tenant, c.awb)?.next_attempt;
+  if (q === 'status' && next && c.outcome?.includes('reattempt')) return say(c.lang, 'statusBooked', { v: whenText(c.lang, next.date, next.slot) });
+  return say(c.lang, q, vars(n));
+}
+
+const addOutcome = (c: Conv, o: string) => {
+  const cur = c.outcome && c.outcome !== 'rto' && o !== 'rto' ? c.outcome.split('+') : [];
+  c.outcome = [...new Set([...cur, o])].join('+');
+};
+const settle = (c: Conv) => { c.status = 'resolved'; c.needs = null; c.resolved_at ??= clock.now(); };
+
+async function commit(c: Conv, n: Ndr): Promise<string[]> {
+  const s = c.state, l = c.lang, d = s.draft, v = vars(n);
+  s.stage = 'done'; s.commits++; s.misses = 0; s.noLandmark = false;
+  delete s.ask;
+  s.draft = {};
+  event(c.tenant, c.awb, c.id, 'customer_confirmed', { address: !!d.address, prepaid: !!d.prepaid, date: d.date, slot: d.slot, rto: d.rto });
+  const jobs: [WriteAction, Record<string, unknown>, string][] = [];
+  if (d.rto) jobs.push(['rto', { reason: d.rto === 'not_ordered' ? 'Customer says not ordered (confirmed on chat)' : 'Customer refused (confirmed on chat)' }, 'rto']);
+  else {
+    if (d.address) jobs.push(['address', { line1: d.address.line1, landmark: d.address.landmark || '', city: d.address.city, pincode: d.address.pincode }, 'address_update']);
+    if (d.prepaid) jobs.push(['payment-mode', { mode: 'prepaid' }, 'prepaid']);
+    if (d.date && d.slot) jobs.push(['reattempt', { date: d.date, slot: d.slot, note: 'Confirmed by customer on chat' }, 'reattempt']);
+  }
+  const lines: string[] = [];
+  let waiting = false;
+  for (const [action, body, outcome] of jobs) {
+    const r = await writeBack(c.tenant, c.awb, c.id, action, body);
+    if (r.state === 'rejected') return [...(lines.length ? [lines.join('\n')] : []), ...rejected(c, r.code, d)];
+    addOutcome(c, outcome);
+    if (r.state === 'pending') { waiting = true; continue; }
+    lines.push(doneLine(c, n, action, body, r));
+  }
+  if (waiting) {
+    c.needs = 'waiting for TMS';
+    return [[...lines, say(l, 'pending')].join('\n')];
+  }
+  const booked = shipOf(c.tenant, c.awb);
+  if (d.rto || (booked?.status === 'REATTEMPT_SCHEDULED' && booked.next_attempt)) settle(c);
+  else {
+    // The TMS keeps the NDR open after an address or payment change, so a slot is still needed.
+    s.stage = 'open'; s.ask = 'slot'; c.status = 'active';
+    lines.push(say(l, 'askSlot'));
+  }
+  void v;
+  return [lines.join('\n')];
+}
+
+function doneLine(c: Conv, n: Ndr, action: WriteAction, body: any, r: Extract<WriteResult, { state: 'done' }>): string {
+  const l = c.lang;
+  switch (action) {
+    case 'address': return say(l, 'doneAddress', { v: addressText(body, l) });
+    case 'payment-mode': return say(l, 'donePrepaid', { v: n.cod_amount, link: r.ship.payment_link ?? '' });
+    case 'reattempt': return say(l, 'doneSlot', { v: whenText(l, body.date, body.slot) });
+    case 'rto': return say(l, 'doneRto', vars(n));
+    default: return '';
+  }
+}
+
+function rejected(c: Conv, code: string, d: Draft): string[] {
+  const s = c.state, l = c.lang;
+  s.stage = 'open';
+  if (code === 'OPTED_OUT') { c.status = 'opted_out'; saveShip(c.tenant, c.awb, { opted_out: true }); return []; }
+  if (/PINCODE|SERVICEABLE/.test(code)) {
+    s.draft = { ...d, address: { ...d.address, pincode: undefined } }; s.ask = 'pincode';
+    return [say(l, code === 'NOT_SERVICEABLE' ? 'notServiceable' : 'badPincode', { pin: d.address?.pincode ?? '' })];
+  }
+  if (/DATE|SUNDAY|SLOT/.test(code)) { s.ask = 'slot'; return [`${say(l, code === 'SUNDAY' ? 'sunday' : 'too_far')} ${say(l, 'askSlot')}`]; }
+  flag(c, `TMS rejected the change (${code})`);
+  return [say(l, 'failed')];
+}
+
+async function optOut(c: Conv): Promise<string[]> {
+  const s = get('SELECT phone_hash FROM shipments WHERE tenant=? AND awb=?', c.tenant, c.awb)!;
+  // Local block first: it holds even if the TMS is down.
+  run('UPDATE shipments SET opted_out=1 WHERE tenant=? AND awb=?', c.tenant, c.awb);
+  if (c.source !== 'eval') run('INSERT OR IGNORE INTO optouts(tenant,phone_hash,at) VALUES(?,?,?)', c.tenant, s.phone_hash, clock.now());
+  c.status = 'opted_out'; c.state.draft = {}; c.state.stage = 'done';
+  c.outcome ??= 'opt_out';
+  event(c.tenant, c.awb, c.id, 'opted_out', {});
+  if (c.source !== 'eval') for (const o of all("SELECT id FROM conversations WHERE tenant=? AND id<>? AND status<>'opted_out' AND awb IN (SELECT awb FROM shipments WHERE tenant=? AND phone_hash=?)", c.tenant, c.id, c.tenant, s.phone_hash)) run("UPDATE conversations SET status='opted_out' WHERE id=?", o.id);
+  const r = await writeBack(c.tenant, c.awb, c.id, 'opt-out', {});
+  if (r.state === 'rejected') c.needs = 'TMS rejected the opt-out';
+  return [say(c.lang, 'optOut')];
+}
+
+/** Called when a parked write finally lands or is refused. */
+export async function onOutboxDone(convId: string | null, action: WriteAction, r: WriteResult) {
+  if (!convId) return;
+  await withLock(convId, async () => {
+    const c = convById(convId);
+    if (!c || c.status === 'opted_out' || action === 'opt-out') return;
+    if (get("SELECT 1 FROM writes WHERE conv=? AND status='pending'", convId)) return;
+    const n = ndrOf(c.tenant, c.awb);
+    const ship = shipOf(c.tenant, c.awb);
+    if (r.state === 'rejected') { flag(c, `TMS rejected ${action} (${r.code})`); post(c, 'agent', say(c.lang, 'failed')); }
+    else if (r.state === 'done') {
+      c.needs = null;
+      const last = get('SELECT action, body FROM writes WHERE conv=? ORDER BY id DESC', convId)!;
+      let text = doneLine(c, n, last.action, JSON.parse(last.body), r);
+      if (last.action === 'rto' || ship?.next_attempt) settle(c);
+      else { c.state.stage = 'open'; c.state.ask = 'slot'; text += '\n' + say(c.lang, 'askSlot'); }
+      if (c.state.stage !== 'confirm') post(c, 'agent', text);
+    }
+    saveConv(c);
+  });
+}
+
+// ---- Ops actions ----
+export const takeover = (cid: string, on: boolean) => withLock(cid, async () => {
+  const c = convById(cid)!;
+  if (c.status === 'opted_out') return c;
+  const booked = shipOf(c.tenant, c.awb)?.next_attempt;
+  c.status = on ? 'human' : c.outcome === 'rto' || (c.outcome?.includes('reattempt') && booked) ? 'resolved' : 'active';
+  if (on) c.needs = null;
+  event(c.tenant, c.awb, c.id, on ? 'human_takeover' : 'returned_to_agent');
+  saveConv(c);
+  return c;
+});
+export const opsMessage = (cid: string, text: string) => withLock(cid, async () => {
+  const c = convById(cid)!;
+  if (isOptedOut(c)) return { error: 'This customer opted out. No message was sent.' };
+  if (c.status !== 'human') return { error: 'Take over the conversation first.' };
+  post(c, 'ops', text.slice(0, 2000));
+  event(c.tenant, c.awb, c.id, 'ops_message', {});
+  saveConv(c);
+  return { ok: true };
+});
+export const opsWrite = (cid: string, action: WriteAction, body: Record<string, unknown>) => withLock(cid, async () => {
+  const c = convById(cid)!;
+  if (action === 'reattempt') {
+    const bad = checkSlot(String(body.date), body.slot as any);
+    if (bad) return { error: { sunday: 'No deliveries on Sunday.', too_far: 'The date must be within 3 days.', past: 'That slot has passed.' }[bad] };
+  }
+  event(c.tenant, c.awb, c.id, 'ops_action', { action });
+  const r = await writeBack(c.tenant, c.awb, c.id, action, body);
+  if (r.state === 'rejected') return { error: `The TMS refused this: ${r.code}` };
+  addOutcome(c, { reattempt: 'reattempt', address: 'address_update', 'payment-mode': 'prepaid', rto: 'rto', 'opt-out': 'opt_out' }[action]);
+  if (r.state === 'done' && (action === 'reattempt' || action === 'rto')) { settle(c); c.state = { stage: 'done', draft: {}, misses: 0, commits: c.state.commits }; }
+  saveConv(c);
+  return { ok: true, state: r.state };
+});
+
+/** One reminder, ever. Then the desk. */
+export async function runReminders() {
+  const now = clock.now();
+  const due = all(
+    `SELECT id FROM conversations WHERE status='active' AND reminded_at IS NULL AND needs IS NULL AND coalesce(last_out,0) >= coalesce(last_in,0) AND last_out <= ? LIMIT 50`,
+    now - config.reminderAfterMin * 60_000,
+  );
+  for (const { id: cid } of due)
+    await withLock(cid, async () => {
+      const c = convById(cid)!;
+      if (c.status !== 'active' || c.reminded_at || (c.last_in ?? 0) > (c.last_out ?? 0) || isOptedOut(c)) return;
+      const n = ndrOf(c.tenant, c.awb);
+      post(c, 'agent', `${say(c.lang, 'reminder', vars(n))}\n${pending(c, n)}`);
+      c.reminded_at = clock.now();
+      event(c.tenant, c.awb, c.id, 'reminder_sent');
+      saveConv(c);
+    });
+  const silent = all(
+    `SELECT id FROM conversations WHERE status='active' AND reminded_at IS NOT NULL AND coalesce(last_in,0) <= last_out AND last_out <= ? LIMIT 50`,
+    now - config.opsAfterReminderMin * 60_000,
+  );
+  for (const { id: cid } of silent)
+    await withLock(cid, async () => {
+      const c = convById(cid)!;
+      if (c.status !== 'active' || (c.last_in ?? 0) > (c.last_out ?? 0)) return;
+      flag(c, SILENT);
+      saveConv(c);
+    });
+}
+export const tenantId = (key: string) => 't_' + sha('tenant:' + key).slice(0, 16);
+export function ensureTenant(key: string, source: string) {
+  run('INSERT INTO tenants(id,api_key,source) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING', tenantId(key), key, source);
+  return tenantId(key);
+}
