@@ -2,6 +2,8 @@
 
 When a cash-on-delivery parcel fails, this agent messages the customer in their language, fixes what it can (new slot, new address, online payment, or a return) and writes the result into Dellivery's TMS. The NDR desk sees every conversation and can step in.
 
+**Live:** https://dellivery-ndr-rescue-dvhf.onrender.com (console, needs the password). The test hooks are on. It runs on a free host, so the first request after a quiet spell takes about a minute.
+
 - **[Discovery note](docs/discovery.md)**: users, today's process, metrics, scope, risks
 - **[Eval report](docs/eval-report.md)**: results on the 300 sample conversations and cost per rescue
 - **[Runbook](docs/runbook.md)**: what to do when something goes wrong
@@ -109,6 +111,8 @@ fly secrets set OPS_PASSWORD=... TMS_API_KEY=... WEBHOOK_SECRET=$(openssl rand -
 fly secrets set ANTHROPIC_API_KEY=...       # optional
 fly deploy --ha=false
 ```
+
+On 27 December 2026 we ran 8 conversations through the live test hooks against the hosted sandbox: English, Hinglish, Hindi and Tamil re-attempts, an address fix, a switch to prepaid, a return and a STOP. All 8 ended in the right state in the TMS.
 
 ## Known limits
 
