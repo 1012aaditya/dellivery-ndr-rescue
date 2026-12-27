@@ -32,7 +32,7 @@ Copy `api_key` from the answer. The sandbox returns a random error now and then,
 2. Press **Create key**. If it offers other ways to connect, choose **Somewhere else**. Pick a workspace as the scope, not the whole organization.
 3. Copy the key. It is shown only once.
 
-Anthropic's own page: [Get your Claude API key](https://platform.claude.com/docs/en/get-api-key). Usage is billed to your account. The app uses `claude-haiku-5-5`, and only for messages that the rules cannot read. [What Claude gets to see](architecture.md#what-claude-gets-to-see).
+Anthropic's own page: [Get your Claude API key](https://platform.claude.com/docs/en/get-api-key). Usage is billed to your account. The app uses `claude-haiku-5-5`, and only for messages that the rules cannot read. [What Claude gets to see](../ARCHITECTURE.md#what-claude-gets-to-see).
 
 This is an API key from the Claude Console. A claude.ai subscription is something else. The app switches Claude on only when `ANTHROPIC_API_KEY` is set.
 
@@ -97,6 +97,7 @@ Only the first group matters for most people. Everything is read in [`src/config
 | Setting | Default | What it does |
 |---|---|---|
 | `OPS_PASSWORD` | empty | Console password. **When it is empty the console is open to anyone.** The app refuses to start without it when `NODE_ENV=production` |
+| `DEMO_PASSWORD` | off | A second console password that may be published. It can do everything in the console, so use it only where all data is sandbox data |
 | `TMS_API_KEY` | empty | The tenant this app works on |
 | `TMS_AUTO_TENANT` | off | `1` creates a sandbox tenant on the first start if `TMS_API_KEY` is empty |
 | `ANTHROPIC_API_KEY` | empty | Turns on the fallback classifier |

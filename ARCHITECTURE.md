@@ -1,6 +1,6 @@
 # Architecture
 
-**One rule shapes the design: the language model never acts and never speaks.** It only labels a message that the rules could not read. Code decides what happens next, and every sentence the customer sees comes from [`src/templates.ts`](../src/templates.ts). So no prompt can make the agent promise a refund.
+**One rule shapes the design: the language model never acts and never speaks.** It only labels a message that the rules could not read. Code decides what happens next, and every sentence the customer sees comes from [`src/templates.ts`](src/templates.ts). So no prompt can make the agent promise a refund.
 
 - [The whole system](#the-whole-system)
 - [One customer message, step by step](#one-customer-message-step-by-step)
@@ -10,7 +10,8 @@
 - [Last-chance parcels](#last-chance-parcels)
 - [Exact location code](#exact-location-code)
 - [Photos and voice notes](#photos-and-voice-notes)
-- [Data](#data)
+- [Data model](#data-model)
+- [Trade-offs](#trade-offs)
 - [How well does it understand new wording](#how-well-does-it-understand-new-wording)
 
 ## The whole system
@@ -185,7 +186,7 @@ flowchart LR
   words -- no --> desk["Desk listens and<br/>types what it says"] --> agent
 ```
 
-## Data
+## Data model
 
 Everything is in one SQLite file.
 
@@ -222,6 +223,20 @@ erDiagram
 ```
 
 Why SQLite: one desk, a few thousand NDRs a day, and a write that must be stored before it is sent. One file does this with no second service to run. The price is that the app runs on one machine. A second machine would need Postgres and a shared lock per conversation.
+
+## Trade-offs
+
+| Choice | Why | What it costs |
+|---|---|---|
+| Rules first, model second | Free, instant, testable, and no customer data leaves in most messages | New wording needs work. The model covers part of it |
+| Fixed sentences, not generated ones | A promise of a refund is impossible, not just unlikely | It sounds less natural |
+| Always read back and wait for yes | Double or wrong bookings cost more than one extra message | One more step for the customer |
+| SQLite on one machine | Nothing to set up, and a crash loses nothing | No horizontal scaling. Move to Postgres before adding a second machine |
+| Extras for last-chance parcels come after the booking | A question before it could lose the booking | Some customers will skip the landmark |
+| Signs are read on the customer's phone, voice notes by the desk | No photo or recording reaches an AI vendor | About 7 to 9 MB of reader files on the first photo, and a voice note without words waits for a person |
+| Web chat, not WhatsApp | Approval takes longer than the placement | The real channel is still to prove |
+
+Left out on purpose: voice calls, sentiment scores, an analytics page, a login per person.
 
 ## How well does it understand new wording
 

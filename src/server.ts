@@ -134,7 +134,8 @@ app.post('/api/chat/:token', async (c) => {
 });
 
 // ---- Ops console ----
-const signKey = sha('session:' + (config.opsPassword || randomBytes(16).toString('hex')));
+// Both passwords are part of the key, so changing or removing either one ends every session.
+const signKey = sha('session:' + (config.opsPassword ? JSON.stringify([config.opsPassword, config.demoPassword]) : randomBytes(16).toString('hex')));
 const sign = (exp: string) => `${exp}.${createHmac('sha256', signKey).update(exp).digest('hex')}`;
 const safeEq = (a: string, b: string) => { const x = Buffer.from(sha(a)), y = Buffer.from(sha(b)); return timingSafeEqual(x, y); };
 const validSession = (v?: string) => !!v && Number(v.split('.')[0]) > Date.now() && safeEq(v, sign(v.split('.')[0]!));
@@ -142,7 +143,8 @@ let failures: number[] = [];
 app.post('/api/ops/login', async (c) => {
   failures = failures.filter((t) => t > Date.now() - 60_000);
   if (failures.length >= 10) return c.json({ error: 'Too many attempts. Wait a minute.' }, 429);
-  if (!config.opsPassword || !safeEq(String((await json(c)).password ?? ''), config.opsPassword)) { failures.push(Date.now()); return c.json({ error: 'Wrong password' }, 401); }
+  const pw = String((await json(c)).password ?? '');
+  if (!config.opsPassword || !(safeEq(pw, config.opsPassword) || (config.demoPassword && safeEq(pw, config.demoPassword)))) { failures.push(Date.now()); return c.json({ error: 'Wrong password' }, 401); }
   setCookie(c, 'ops', sign(String(Date.now() + 12 * 3600_000)), { httpOnly: true, sameSite: 'Strict', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 12 * 3600 });
   return c.json({ ok: true });
 });

@@ -36,6 +36,15 @@ test('the console needs a login', async () => {
   const cookie = r.headers.get('set-cookie')!.split(';')[0]!;
   for (const p of ['metrics', 'list?q=a&view=uncontacted', 'facets', 'list?source=eval']) assert.equal((await app.request('/api/ops/' + p, { headers: { cookie } })).status, 200);
 });
+test('the demo password works only while it is set, and never replaces the main one', async () => {
+  assert.equal((await post('/api/ops/login', { password: '' })).status, 401);
+  assert.equal((await post('/api/ops/login', { password: 'demo' })).status, 401);
+  config.demoPassword = 'demo';
+  assert.equal((await post('/api/ops/login', { password: 'demo' })).status, 200);
+  assert.equal((await post('/api/ops/login', { password: 'pw' })).status, 200);
+  assert.equal((await post('/api/ops/login', { password: 'no' })).status, 401);
+  config.demoPassword = '';
+});
 test('customer chat: unknown link is 404, a resent message is handled once', async () => {
   assert.equal((await app.request('/api/chat/nope')).status, 404);
   const awb = await ndr('CUSTOMER_NOT_REACHABLE');

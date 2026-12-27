@@ -113,7 +113,7 @@ ${table('action')}
 |---|---|---|---|
 ${table('lang')}
 
-The rules were tuned on this file, so read the score as "nothing in the samples is broken", not as the accuracy to expect from new customers. See "How well does it understand new wording" in docs/architecture.md.
+The rules were tuned on this file, so read the score as "nothing in the samples is broken", not as the accuracy to expect from new customers. See "How well does it understand new wording" in ARCHITECTURE.md.
 
 ## Cost
 

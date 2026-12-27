@@ -10,6 +10,8 @@ export const config = {
   /** Render sets RENDER_EXTERNAL_URL by itself. */
   publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
   opsPassword: env.OPS_PASSWORD ?? '',
+  /** A second console password that may be published, for a deployment that holds sandbox data only. Empty: off. */
+  demoPassword: env.DEMO_PASSWORD ?? '',
   /** Hashed because it goes into a URL path, and hosts generate secrets with slashes in them. */
   webhookSecret: env.WEBHOOK_SECRET ? createHash('sha256').update(env.WEBHOOK_SECRET).digest('hex') : '',
   evalHooks: env.EVAL_HOOKS === '1',
