@@ -1,153 +1,101 @@
 # Dellivery NDR rescue
 
-When a cash-on-delivery parcel fails, this agent messages the customer in their language, fixes what it can (new slot, new address, online payment, or a return) and writes the result into Dellivery's TMS. The NDR desk sees every conversation and can step in.
+[![ci](https://github.com/1012aaditya/dellivery-ndr-rescue/actions/workflows/ci.yml/badge.svg)](https://github.com/1012aaditya/dellivery-ndr-rescue/actions/workflows/ci.yml)
+
+When a cash-on-delivery parcel fails, this agent messages the customer in their language, fixes what it can (new slot, new address, online payment, or a return) and writes the result into Dellivery's TMS. The NDR desk sees every conversation and can step in. An NDR is a "non-delivery report": one failed delivery attempt.
 
 **Live:** https://dellivery-ndr-rescue-dvhf.onrender.com (console, needs the password). The test hooks are on. It runs on a free host, so the first request after a quiet spell takes about a minute.
 
-- **[Discovery note](docs/discovery.md)**: users, today's process, metrics, scope, risks
-- **[Eval report](docs/eval-report.md)**: results on the 300 sample conversations and cost per rescue
-- **[Runbook](docs/runbook.md)**: what to do when something goes wrong
-- **[Walkthrough notes](docs/walkthrough.md)**: trade-offs, and the plan for week 1
+![The ops console: numbers on top, conversations on the left, one chat in the middle, the shipment on the right](docs/images/console.png)
 
-## Run it
+*Made-up customers from the local demo.*
 
-Needs Node 22.18 or newer. There is no build step.
+## Start here
+
+| You want to | Go to |
+|---|---|
+| Click through it in one minute, with no keys | [Try it](#try-it) |
+| **Add your own TMS or Claude key** | [Setup](docs/setup.md) |
+| Test the live app with your own TMS key, without installing anything | [Test hooks](docs/api.md#test-hooks) |
+| See how it works, with diagrams | [Architecture](docs/architecture.md) |
+| Call it from code | [API](docs/api.md) |
+| Read the client side: users, metrics, scope, risks | [Discovery note](docs/discovery.md) |
+| See the results on the 300 samples, and the cost per rescue | [Eval report](docs/eval-report.md) |
+| Run it day to day | [Runbook](docs/runbook.md) |
+| Read the trade-offs and the plan for week 1 | [Walkthrough notes](docs/walkthrough.md) |
+
+## Try it
+
+Needs Node 22.18 or newer. There is no build step, and no key is needed.
 
 ```sh
+git clone https://github.com/1012aaditya/dellivery-ndr-rescue
+cd dellivery-ndr-rescue
 npm install
-npm run try        # everything at once: local TMS, app, scripted customers, console and one open chat
+npm run try        # local TMS, app, scripted customers, console and one open chat
 ```
 
-Or run the parts yourself:
+## Add your own keys
 
 ```sh
-npm run sim        # terminal 1: a local copy of the TMS that also fails and loses replies
-npm run dev        # terminal 2: the app on http://localhost:3000
-npm run demo       # terminal 3: scripted customers, so the console has something to show
+cp .env.example .env      # then fill in OPS_PASSWORD, TMS_API_KEY and, if you like, ANTHROPIC_API_KEY
+npm run check-keys        # tries them and says what is wrong, if anything
+npm start                 # http://localhost:3000
 ```
 
-To use the hosted sandbox instead, create a key with `POST /v1/sandbox/tenants`, then:
+| Key | Where to get it | Needed? |
+|---|---|---|
+| `TMS_API_KEY` | One call to `POST /v1/sandbox/tenants` | To work on your own sandbox tenant |
+| `ANTHROPIC_API_KEY` | [Claude Console, API keys](https://platform.claude.com/keys/api-keys) | No. Without it the agent runs on its rules alone |
 
-```sh
-cp .env.example .env    # fill in OPS_PASSWORD and TMS_API_KEY
-node --env-file=.env src/server.ts
-```
-
-`npm test` runs 93 tests. `npm run eval` replays the 300 samples.
+**[Setup](docs/setup.md)** has each step, the same for Render and Fly.io, every setting, and what to do when a key is refused.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  TMS[(TMS)] -- "webhook + polling" --> Store[(SQLite)]
-  Store --> Agent
-  Chat[Customer chat] <--> Agent
-  Agent -- "unclear messages, masked" --> LLM[Claude]
-  Agent --> Outbox[Write outbox]
-  Outbox -- "idempotent writes" --> TMS
-  Console[Ops console] <--> Agent
+  customer(["Customer"]) <--> chat["Chat"]
+  desk(["NDR desk"]) <--> console["Ops console"]
+  chat <--> agent["Agent<br/>ask, read back, confirm"]
+  console <--> agent
+  agent -. "unclear messages, masked" .-> claude["Claude<br/>labels only"]
+  agent --> outbox["Write outbox"]
+  outbox -- "each write with its own key" --> tms[("Dellivery TMS")]
+  tms -- "new NDRs: webhook and polling" --> agent
 ```
 
-**One rule shapes the design: the language model never acts and never speaks.** It only labels a message that the rules could not read. Code decides what happens next, and every sentence the customer sees comes from [`src/templates.ts`](src/templates.ts). So no prompt can make the agent promise a refund.
+**The language model never acts and never speaks.** It only labels a message that the rules could not read. Code decides what happens next, and every sentence the customer sees is a fixed template. So no prompt can make the agent promise a refund.
 
-| File | Job |
-|---|---|
-| `src/tms.ts` | TMS client: retries with backoff, `retry-after`, 30 requests a minute, pagination |
-| `src/writes.ts` | Outbox: stores the write and its key first, then sends it, and checks the result |
-| `src/nlu.ts`, `src/address.ts` | Reads days, slots, refusals and addresses in four languages, on our own server |
-| `src/llm.ts`, `src/pii.ts` | The fallback classifier, and the masking in front of it |
-| `src/digipin.ts` | India Post location codes, both ways |
-| `src/media.ts`, `public/attach.js` | Photos and voice notes: reading signs, checking files, deleting them |
-| `src/agent.ts` | The conversation: ask, read back, confirm, write, remind once, hand over |
-| `src/jobs.ts` | Polling, first contact, reminders, outbox retries |
-| `src/server.ts`, `public/` | HTTP API, customer chat, ops console |
-| `config/brands.json` | Tone, languages and allowed actions per brand |
+- **Reads it back first.** Slot, address and payment go to the TMS only after the customer's yes.
+- **Writes once.** The TMS sometimes applies a write and loses the reply. Every retry uses the same stored key, also after a restart. [Diagram](docs/architecture.md#writing-to-the-tms-once)
+- **Works harder on the last chance.** A parcel that failed twice gets the full address read back, a backup number, and a person after two silent hours. [More](docs/architecture.md#last-chance-parcels)
+- **Finds the door.** Customers can send a photo of a sign, a voice note, or their position as an India Post DIGIPIN. No photo or recording goes to an AI service. [More](docs/architecture.md#exact-location-code)
+- **Speaks** English, Hinglish, Hindi and Tamil.
 
-### Writing to the TMS once
-
-The TMS sometimes applies a write and then loses the reply. Each write is stored with a new key before the first attempt, and every retry uses the same key, also after a restart. If the TMS stays down, the customer is told that nothing is booked yet, and the agent confirms when the write lands.
-
-Three things about the TMS that its docs do not say, found by testing it:
-
-- An idempotency key is shared by the whole account, and the body is ignored on a replay. A key made from the AWB alone would return the old booking when a customer changes the slot.
-- Updating the address or the payment mode does not close the NDR. So the agent goes on to ask for a slot.
-- After an opt-out, every other write is refused.
-
-### Last-chance parcels
-
-A parcel that failed twice is close to being lost. ClickPost, a delivery software company, [reports](https://www.clickpost.ai/blog/ndr-failed-delivery-statistics-india) that 45.5% of its customers' parcels go back after a second failure and 88.5% after three or more. In the sample pack 1,015 of 2,000 NDRs are at their second failure. For these:
-
-- The agent contacts them first and reads back the full address with the slot, even when the address was not the problem.
-- It invites a second phone number in the same message ("YES 98XXXXXXXX"). The number travels to the TMS in the booking note. The chat shows only its last four digits.
-- After the booking is safe, it asks once for a landmark or a location.
-- Silence brings a reminder after 1 hour and a person after 2, instead of 2 and 4. The console marks these parcels and puts them on top.
-
-None of this blocks a booking: a plain "yes" still books at once. `LAST_CHANCE_FROM` and `LAST_CHANCE_WAIT_MIN` change the rule.
-
-### Exact location code
-
-The pin button asks if the customer is at the delivery address, reads the phone's position, and turns it into a [DIGIPIN](https://github.com/INDIAPOST-gov/digipin), India Post's open ten-character code for a square of about 4 m by 4 m. After the customer's yes it goes to the TMS at the end of the landmark, because the address has no field for it. Customers can also type a DIGIPIN they already know.
-
-- The code is calculated on our server with India Post's published method. The tests compare it with results from the official code.
-- A phone is less exact than the code: often 5 to 20 metres. A position worse than 100 metres is refused, and so is one more than 60 km from the parcel's city.
-- We keep the code, not the coordinates. Codes and coordinates are masked before an LLM call and in logs. The phone's own location service, usually Google's or Apple's, finds the position, and we cannot change that.
-
-### Photos and voice notes
-
-Many addresses fail because the courier cannot find the door, and a customer can show that faster than type it.
-
-- **Photo of a gate, shop or street sign.** The words are read in the customer's own browser, in English, Hindi or Tamil script. The customer corrects them if needed and sends them. They become the landmark, the agent reads the full address back, and it goes to the TMS only after a yes. Phone numbers on the sign are removed. If nothing is readable, the agent asks what is nearby.
-- **Voice note.** Up to a minute. If the customer adds the words, the agent answers at once. If not, the desk hears it in the console and types what it says, and the agent carries on from there, landmark, slot or STOP alike.
-
-**What leaves our server: nothing.** The sign reader ([Tesseract](https://github.com/naptha/tesseract.js)) and its language files are served from this app, and the page's security policy blocks it from contacting any other host. No photo or recording goes to an AI service, because either one can hold an address that text masking cannot see. GPS data is removed from photos. Files are deleted after 7 days (`MEDIA_KEEP_DAYS`).
-
-**Why voice notes are not turned into text automatically.** We tried three open Whisper models on ten short sentences in clear computer voices. English was right from the base size up. In Hindi, tiny and base were mostly unusable, and small heard "come tomorrow evening" as "if evening come", which loses the day. A single run of each model also used more memory than the free host has. A speech service would be a third party hearing addresses, which the brief rules out unless Legal agrees.
-
-The sign reader is tested on drawn signs with tilt and blur, not yet on real street photos. It reads words. It does not recognise a blue gate or a temple without a name board.
-
-### How well does it understand new wording
-
-The rules score 300 of 300 on the samples, but they were tuned on those samples. As a fairer check we wrote 55 new dialogues and ran them once before fixing anything: 43 ended correctly **with the rules alone**. The ones that failed are now fixed, and most are kept as tests in `test/phrases.test.ts`. Expect some misses on new wording. The read-back step stops a miss from becoming a wrong booking, and `ANTHROPIC_API_KEY` turns on the fallback model for messages that the rules cannot read. That path is tested against a stand-in API, not yet measured with the real model.
+<img src="docs/images/chat.png" alt="Customer chat in Hinglish: the agent reads back the address with a landmark and a DIGIPIN, and the customer says yes" width="300">
 
 ## Safety
 
-- Names, phone numbers, emails, pincodes and addresses are masked before an LLM call and in logs. `test/safety.test.ts` reads the outgoing request and checks.
+- Personal details are masked before a Claude call and in logs. [What Claude gets to see](docs/architecture.md#what-claude-gets-to-see)
 - STOP blocks the customer locally first, then in the TMS. It works during a takeover and while the TMS is down.
 - STOP also ends photos and voice notes: nothing sent after it is stored. A photo of a sign that says STOP is not an opt-out, a typed STOP is. A STOP spoken in a voice note without words takes effect once the desk has heard it.
 - STOP covers every parcel to the same phone number in live traffic. For the test hook it covers one parcel only, because all sandbox-made NDRs share one phone number.
 - The console needs a password. The chat link holds a random 144-bit token.
 - The webhook body is not trusted. It only tells us which AWB to read from the TMS.
 
-## Test hooks
-
-On when `EVAL_HOOKS=1`:
-
-```
-POST /api/eval/conversations                 {"awb","tms_api_key"}  ->  {"conversation_id","messages":[{"text"}]}
-POST /api/eval/conversations/{id}/messages   {"text"}               ->  {"messages":[{"text"}]}
-```
-
-The second call returns after the TMS write is finished. If the TMS stays down for 50 seconds, it returns a "not booked yet" message and the outbox keeps trying. After STOP, `messages` is an empty list.
-
-## Deploy
-
-One container, one volume. It must be a single machine that does not sleep, because SQLite, polling and reminders live inside it.
-
-**Render:** [open the deploy page](https://render.com/deploy?repo=https://github.com/1012aaditya/dellivery-ndr-rescue) and approve. `render.yaml` sets everything: passwords are generated, and the app creates its own sandbox tenant on the first start. The console password is `OPS_PASSWORD` under Environment. Add `ANTHROPIC_API_KEY` there to turn on the model.
-
-The file uses Render's free plan. That is enough to try the hooks, not to run a pilot: the app sleeps after 15 idle minutes, the first call after that waits about a minute, reminders stop meanwhile, and each start begins with an empty database and a new sandbox tenant. `render.yaml` shows the two lines that make it always on and keep the data.
-
-**Fly.io:**
+## Tests
 
 ```sh
-fly launch --copy-config --no-deploy        # pick a name
-fly volumes create data --region bom --size 1
-fly secrets set OPS_PASSWORD=... TMS_API_KEY=... WEBHOOK_SECRET=$(openssl rand -hex 24) PUBLIC_URL=https://<app>.fly.dev
-fly secrets set ANTHROPIC_API_KEY=...       # optional
-fly deploy --ha=false
+npm test             # 93 tests
+npm run typecheck
+npm run eval         # replays the 300 sample conversations against a local TMS that fails on purpose
 ```
 
+The rules score 300 of 300 on the samples, but they were tuned on them. On 55 new dialogues, run once before fixing anything, 43 ended correctly with the rules alone. [More](docs/architecture.md#how-well-does-it-understand-new-wording)
+
 On 27 December 2026 we ran 8 conversations through the live test hooks against the hosted sandbox: English, Hinglish, Hindi and Tamil re-attempts, an address fix, a switch to prepaid, a return and a STOP. All 8 ended in the right state in the TMS.
+
+For work on the parts: `npm run sim` starts the local TMS, `npm run dev` the app next to it, and `npm run demo` plays scripted customers.
 
 ## Known limits
 

@@ -7,7 +7,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node src/server.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "check-keys": "node --env-file-if-exists=.env eval/check-keys.ts",
     "dev": "TMS_BASE_URL=http://localhost:4010 TMS_API_KEY=demo EVAL_HOOKS=1 AUTO_CONTACT=0 node --watch src/server.ts",
     "sim": "node sim/tms-sim.ts",
     "test": "node --test test/*.test.ts",

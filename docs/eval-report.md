@@ -23,7 +23,7 @@ Run 2026-12-27 against the local TMS simulator, with 8% random 500s and 25% of s
 | hi | 69 | 69 | 100.0% |
 | ta | 49 | 49 | 100.0% |
 
-The rules were tuned on this file, so read the score as "nothing in the samples is broken", not as the accuracy to expect from new customers. See "How well does it understand new wording" in the README.
+The rules were tuned on this file, so read the score as "nothing in the samples is broken", not as the accuracy to expect from new customers. See "How well does it understand new wording" in docs/architecture.md.
 
 ## Cost
 
